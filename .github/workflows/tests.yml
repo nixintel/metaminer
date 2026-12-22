@@ -92,4 +92,5 @@ jobs:
       - name: Build production image
         run: docker build -t metaminer:ci .
       - name: Smoke-test imports
-        run: docker run --rm metaminer:ci python -c "import app.main, frontend.app, app.workers.celery_app"
+        # The GUI refuses to start without SECRET_KEY (tests/frontend checks that).
+        run: docker run --rm -e SECRET_KEY=ci-only metaminer:ci python -c "import app.main, frontend.app, app.workers.celery_app"
