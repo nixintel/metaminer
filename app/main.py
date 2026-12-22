@@ -5,21 +5,15 @@ from fastapi.responses import JSONResponse
 import logging
 
 from config import settings
-from app.database import init_db
 from app.utils.logging_config import configure_logging, drain_log_queue
 from app.routers import health, projects, submissions, crawl, tasks, metadata, logs, scheduled_crawls, telegram, filters, filter_groups
-import app.models.scheduled_crawl          # ensure table is created by init_db()
-import app.models.telegram_credentials     # ensure table is created by init_db()
-import app.models.scheduled_telegram_scrape  # ensure table is created by init_db()
-import app.models.filter_criteria          # ensure 'filters' table is created by init_db()
-import app.models.filter_group             # ensure 'filter_groups' + 'filter_group_members' tables exist
-import app.models.metadata_filter_match    # ensure 'metadata_filter_matches' table exists
+import app.models.registry  # noqa: F401  (load every model so relationships resolve)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    await init_db()
+    # Migrations are a separate deploy step: `python -m app.cli db upgrade`.
     # Ensure temp, retained, and telegram session dirs exist
     settings.TEMP_DIR.mkdir(parents=True, exist_ok=True)
     settings.RETAINED_FILES_DIR.mkdir(parents=True, exist_ok=True)

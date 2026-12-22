@@ -32,4 +32,8 @@ class LogEntry(Base):
 
     __table_args__ = (
         Index("ix_log_entries_level", "level"),
+        # Created by the pre-Alembic _MIGRATIONS (v0.5); declared here so the
+        # model matches every existing database.
+        Index("ix_log_entries_task_id", "task_id"),
+        Index("ix_log_entries_submission_id", "submission_id"),
     )
