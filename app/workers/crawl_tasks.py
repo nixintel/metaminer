@@ -102,6 +102,7 @@ def _run_scrapy_in_process(
             # cancellations can't be told apart from real download failures.
             "METAMINER_MAX_FILE_BYTES": cfg.CRAWLER_MAX_FILE_SIZE_MB * 1024 * 1024,
             "DOWNLOAD_MAXSIZE": 0,
+            "METAMINER_FULL_FETCH_TYPES": cfg.CRAWLER_FULL_FETCH_TYPES,
             "LOG_LEVEL": "INFO",
         }
 

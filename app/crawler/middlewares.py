@@ -13,6 +13,8 @@ ForceProxyMiddleware and ProxyFallbackMiddleware route requests through
 CRAWLER_PROXY.
 """
 import logging
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 from scrapy import signals
 from scrapy.exceptions import (
@@ -32,11 +34,44 @@ OVERSIZED_META = "metaminer_oversized_bytes"
 _RECEIVED_META = "_metaminer_bytes_received"
 
 
+# Content types for CRAWLER_FULL_FETCH_TYPES entries, so a file is recognised even
+# when its URL has no matching extension. Extensions are matched too.
+_FULL_FETCH_CONTENT_TYPES = {
+    "pdf": ("application/pdf", "application/x-pdf"),
+    "zip": ("application/zip", "application/x-zip-compressed"),
+    "docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document",),
+    "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",),
+    "pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation",),
+    "odt": ("application/vnd.oasis.opendocument.text",),
+    "ods": ("application/vnd.oasis.opendocument.spreadsheet",),
+    "odp": ("application/vnd.oasis.opendocument.presentation",),
+}
+_HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
+
+# Request.meta key holding the partial-download limit chosen for this response.
+_PARTIAL_LIMIT_META = "_metaminer_partial_limit"
+
+
 class DownloadLimitsMiddleware:
-    def __init__(self, max_file_bytes: int, partial_bytes: int, partial_enabled: bool):
+    """Size limit and partial downloads, applied while the body is arriving.
+
+    When the headers arrive, each response is classified:
+      - HTML: never truncated (links may be anywhere in the page).
+      - CRAWLER_FULL_FETCH_TYPES (by extension or Content-Type): fetched whole.
+      - anything else, in partial mode: stopped once PARTIAL_DOWNLOAD_SIZE_MB
+        has arrived, with StopDownload(fail=False) so the partial body is kept.
+    Every response is also subject to METAMINER_MAX_FILE_BYTES.
+    """
+
+    def __init__(self, max_file_bytes: int, partial_bytes: int, partial_enabled: bool,
+                 full_fetch_types: list[str] | tuple[str, ...] = ()):
         self.max_file_bytes = max_file_bytes
         self.max_bytes = partial_bytes
         self.enabled = partial_enabled
+        self.full_fetch_exts = {t.lower().lstrip(".") for t in full_fetch_types}
+        self.full_fetch_content_types = {
+            ct for ext in self.full_fetch_exts for ct in _FULL_FETCH_CONTENT_TYPES.get(ext, ())
+        }
 
     @classmethod
     def from_crawler(cls, crawler):
@@ -44,17 +79,36 @@ class DownloadLimitsMiddleware:
             max_file_bytes=crawler.settings.getint("METAMINER_MAX_FILE_BYTES", 0),
             partial_bytes=int(crawler.settings.getfloat("PARTIAL_DOWNLOAD_SIZE_MB", 2.0) * MB),
             partial_enabled=crawler.settings.getbool("PARTIAL_DOWNLOAD_ENABLED", True),
+            full_fetch_types=crawler.settings.getlist("METAMINER_FULL_FETCH_TYPES"),
         )
         crawler.signals.connect(mw.headers_received, signal=signals.headers_received)
         crawler.signals.connect(mw.bytes_received, signal=signals.bytes_received)
         return mw
 
+    def _partial_limit_for(self, request, headers) -> int | None:
+        """The byte limit for this response in partial mode, or None to fetch it whole."""
+        if not self.enabled:
+            return None
+        raw = headers.get(b"Content-Type") or headers.get("Content-Type") or b""
+        if isinstance(raw, bytes):
+            raw = raw.decode("latin-1", errors="ignore")
+        content_type = raw.split(";")[0].strip().lower()
+        if content_type in _HTML_CONTENT_TYPES:
+            return None
+        if content_type in self.full_fetch_content_types:
+            return None
+        ext = PurePosixPath(urlsplit(request.url).path.lower()).suffix.lstrip(".")
+        if ext in self.full_fetch_exts:
+            return None
+        return self.max_bytes
+
     # --- signal handlers (run while the response is downloading) ----------
 
     def headers_received(self, headers, body_length, request, **kwargs):
-        # Reset the counter: retried and redirected requests copy meta.
+        # Reset per-response state: retried and redirected requests copy meta.
         request.meta[_RECEIVED_META] = 0
         request.meta.pop(OVERSIZED_META, None)
+        request.meta[_PARTIAL_LIMIT_META] = self._partial_limit_for(request, headers)
         if self.max_file_bytes and body_length and body_length > self.max_file_bytes:
             self._stop_oversized(request, body_length)
 
@@ -63,6 +117,10 @@ class DownloadLimitsMiddleware:
         request.meta[_RECEIVED_META] = received
         if self.max_file_bytes and received > self.max_file_bytes:
             self._stop_oversized(request, received)
+        limit = request.meta.get(_PARTIAL_LIMIT_META)
+        if limit and received >= limit:
+            # Keep what has arrived and pass it on as a normal response.
+            raise StopDownload(fail=False)
 
     def _stop_oversized(self, request, size: int):
         request.meta[OVERSIZED_META] = size
@@ -71,31 +129,23 @@ class DownloadLimitsMiddleware:
     # --- after the response has arrived -----------------------------------
 
     def process_response(self, request, response):
-        if not self.enabled:
+        limit = request.meta.get(_PARTIAL_LIMIT_META)
+        if not limit:
+            logger.info("Full response received | url=%s | size=%d bytes",
+                        request.url, len(response.body))
             return response
 
-        # Only truncate file-type responses (not HTML pages used for link following)
-        content_type = response.headers.get("Content-Type", b"").decode("utf-8", errors="ignore")
-        if "text/html" in content_type:
-            return response
-
-        if len(response.body) > self.max_bytes:
+        # The last chunk can overshoot the limit; trim to it exactly.
+        if len(response.body) > limit:
             logger.info(
                 "Partial download applied | url=%s | received=%d bytes | "
                 "truncated_to=%d bytes (%.1f MB limit)",
-                request.url,
-                len(response.body),
-                self.max_bytes,
-                self.max_bytes / (1024 * 1024),
+                request.url, len(response.body), limit, limit / MB,
             )
-            truncated_body = response.body[: self.max_bytes]
-            return response.replace(body=truncated_body)
+            return response.replace(body=response.body[:limit])
 
-        logger.info(
-            "Full file received | url=%s | size=%d bytes",
-            request.url,
-            len(response.body),
-        )
+        logger.info("Full file received | url=%s | size=%d bytes",
+                    request.url, len(response.body))
         return response
 
 

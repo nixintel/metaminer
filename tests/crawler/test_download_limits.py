@@ -43,3 +43,68 @@ def test_file_under_limit_without_content_length_is_saved(site, run_crawl, tmp_p
 
     assert result.file_urls == [site.url("/ok.pdf")]
     assert result.done["failure_count"] == 0
+
+
+# --- Partial downloads -------------------------------------------------------
+
+PARTIAL_ENV = {"CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB": "1"}
+
+
+def _saved_size(result) -> int:
+    from pathlib import Path
+    assert len(result.files) == 1, result.files
+    return Path(result.files[0]["path"]).stat().st_size
+
+
+@pytest.mark.parametrize("send_length", [True, False], ids=["content-length", "no-content-length"])
+def test_large_image_stops_transferring_early(site, run_crawl, send_length):
+    result = _crawl_one(
+        site, run_crawl, "/big.jpg",
+        Route(content_type="image/jpeg", body=60 * MB, send_length=send_length),
+        env=PARTIAL_ENV,
+    )
+
+    assert _saved_size(result) == 1 * MB
+    assert result.done["failure_count"] == 0
+    # Before the fix, all 60 MB were sent and then trimmed.
+    assert site.bytes_sent["/big.jpg"] < 20 * MB
+
+
+@pytest.mark.parametrize("path, content_type", [
+    ("/report.pdf", "application/pdf"),
+    ("/report.pdf", "application/octet-stream"),   # matched by extension
+    ("/sheet.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ("/letter.docx", "application/octet-stream"),
+    ("/notes.odt", "application/vnd.oasis.opendocument.text"),
+    ("/bundle.zip", "application/zip"),
+])
+def test_pdf_zip_and_office_files_are_fetched_whole(site, run_crawl, path, content_type):
+    # Their key structures (PDF xref/incremental updates, ZIP central directory)
+    # are at the end of the file.
+    result = _crawl_one(
+        site, run_crawl, path, Route(content_type=content_type, body=3 * MB),
+        env=PARTIAL_ENV,
+    )
+
+    assert _saved_size(result) == 3 * MB
+
+
+def test_large_html_is_not_truncated(site, run_crawl):
+    padding = "<p>" + "x" * (3 * MB) + "</p>"
+    site.routes["/"] = Route(
+        body=f'<html><body>{padding}<a href="/tail.pdf">tail</a></body></html>'.encode()
+    )
+    site.routes["/tail.pdf"] = Route(content_type="application/pdf", body=b"%PDF-1.4 tail")
+
+    result = run_crawl(site.url("/"), env=PARTIAL_ENV)
+
+    assert result.file_urls == [site.url("/tail.pdf")]
+
+
+def test_full_download_mode_fetches_whole_image(site, run_crawl):
+    result = _crawl_one(
+        site, run_crawl, "/big.jpg", Route(content_type="image/jpeg", body=3 * MB),
+        env=PARTIAL_ENV, full_download=True,
+    )
+
+    assert _saved_size(result) == 3 * MB

@@ -331,7 +331,7 @@ class MetaminerSpider(CrawlSpider):
             url,
             dest,
             len(response.body),
-            self.custom_settings.get("PARTIAL_DOWNLOAD_ENABLED"),
+            "download_stopped" in response.flags,
             len(self.downloaded_files),
         )
 

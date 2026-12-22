@@ -229,6 +229,11 @@ class Settings(BaseSettings):
     # Partial download: fetch only first N MB to extract header metadata (faster)
     CRAWLER_PARTIAL_DOWNLOAD_ENABLED: bool = True
     CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB: int = 10
+    # Always fetched whole (up to CRAWLER_MAX_FILE_SIZE_MB), even in partial mode:
+    # these keep key structures at the end of the file (PDF xref and incremental
+    # updates, which PDF rollback relies on; the ZIP central directory used by
+    # Office and OpenDocument files). HTML is never truncated either.
+    CRAWLER_FULL_FETCH_TYPES: list[str] = ["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "zip"]
     CRAWLER_FULL_DOWNLOAD_ENABLED: bool = True
 
     # --- Logging ---
