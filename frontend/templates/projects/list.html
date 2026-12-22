@@ -17,6 +17,7 @@
       <th>ID</th>
       <th>Name</th>
       <th>Description</th>
+      <th>Your role</th>
       <th>Created</th>
       <th class="actions">Actions</th>
     </tr>
@@ -27,24 +28,30 @@
       <td>{{ p.id }}</td>
       <td><strong>{{ p.name }}</strong></td>
       <td>{{ p.description or '—' }}</td>
+      <td>{{ p.my_role or '—' }}</td>
       <td>{{ p.created_at[:10] }}</td>
       <td class="actions">
+        {% if p.my_role in ('editor', 'owner', 'admin') %}
         <a href="{{ url_for('submit_crawl') }}?project_id={{ p.id }}" role="button" class="outline btn-sm">+ Crawl</a>
         <a href="{{ url_for('submit_manual') }}?project_id={{ p.id }}" role="button" class="outline btn-sm">+ Manual</a>
+        {% endif %}
         <a href="{{ url_for('tasks_list') }}?project_id={{ p.id }}" role="button" class="outline secondary btn-sm">Tasks</a>
         <a href="{{ url_for('metadata_search') }}?project_id={{ p.id }}" role="button" class="outline secondary btn-sm">Metadata</a>
         <a href="{{ url_for('project_detail', pid=p.id) }}" role="button" class="outline secondary btn-sm">★ Interesting</a>
+        {% if p.my_role in ('owner', 'admin') %}
         <a href="{{ url_for('project_edit', pid=p.id) }}" role="button" class="outline btn-sm">Edit</a>
         <form action="{{ url_for('project_delete', pid=p.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline secondary btn-sm"
                   hx-confirm="Delete project '{{ p.name }}'? This cannot be undone.">
             Delete
           </button>
         </form>
+        {% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="5">No projects yet. <a href="{{ url_for('project_new') }}">Create one</a>.</td></tr>
+    <tr><td colspan="6">No projects yet. <a href="{{ url_for('project_new') }}">Create one</a>.</td></tr>
     {% endfor %}
   </tbody>
 </table>

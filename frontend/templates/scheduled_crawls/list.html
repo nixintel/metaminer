@@ -38,21 +38,27 @@
       <td>{{ sc.project_id }}</td>
       <td>{{ (sc.frequency_seconds // 60) }}m</td>
       <td>
+{% if can_edit(sc.project_id) %}
         <form action="{{ url_for('scheduled_crawl_toggle', sid=sc.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline btn-sm {{ 'secondary' if not sc.is_active else '' }}"
                   title="{{ 'Deactivate' if sc.is_active else 'Activate' }}">
             {{ 'Active' if sc.is_active else 'Paused' }}
           </button>
         </form>
+{% else %}{{ 'Active' if sc.is_active else 'Paused' }}{% endif %}
       </td>
       <td style="font-size: 0.8rem;">{{ sc.last_run_at[:16] | replace('T',' ') if sc.last_run_at else '—' }}</td>
       <td style="font-size: 0.8rem;">{{ sc.next_run_at[:16] | replace('T',' ') if sc.next_run_at else '—' }}</td>
       <td class="actions">
+        {% if can_edit(sc.project_id) %}
         <a href="{{ url_for('scheduled_crawl_edit', sid=sc.id) }}" role="button" class="outline btn-sm">Edit</a>
         <form action="{{ url_for('scheduled_crawl_delete', sid=sc.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline secondary btn-sm"
                   hx-confirm="Delete this schedule?">Delete</button>
         </form>
+        {% endif %}
       </td>
     </tr>
     {% else %}

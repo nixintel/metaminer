@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Account – Metaminer{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h2>Account</h2>
+</div>
+<p>Logged in as <strong>{{ current_user.email }}</strong>{% if is_admin %} (administrator){% endif %}.</p>
+
+<h3>Change password</h3>
+<form action="{{ url_for('account_password') }}" method="POST" style="max-width: 420px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Current password
+    <input type="password" name="current_password" autocomplete="current-password" required>
+  </label>
+  <label>New password
+    <input type="password" name="new_password" autocomplete="new-password" minlength="12" required>
+  </label>
+  <label>Confirm new password
+    <input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required>
+  </label>
+  <button type="submit">Change password</button>
+  <small>Changing your password logs out your other sessions.</small>
+</form>
+{% endblock %}

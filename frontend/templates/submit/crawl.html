@@ -12,6 +12,7 @@
 
 <article style="max-width: 700px;">
   <form action="{{ url_for('submit_crawl_post') }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="project_id">Project</label>
     <select id="project_id" name="project_id" required>
       <option value="">— select a project —</option>

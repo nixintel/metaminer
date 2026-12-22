@@ -35,16 +35,21 @@
       <td class="cell-truncate" title="{{ f.value }}" style="max-width:280px; font-family:monospace; font-size:0.85rem;">{{ f.value }}</td>
       <td>{{ project_names.get(f.project_id, f.project_id) if f.project_id else 'Global' }}</td>
       <td>
+{% if can_edit(f.project_id) %}
         <form action="{{ url_for('filter_toggle', fid=f.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline btn-sm {{ 'secondary' if not f.is_active else '' }}"
                   title="{{ 'Deactivate' if f.is_active else 'Activate' }}">
             {{ 'Active' if f.is_active else 'Paused' }}
           </button>
         </form>
+{% else %}{{ 'Active' if f.is_active else 'Paused' }}{% endif %}
       </td>
       <td class="actions">
+        {% if can_edit(f.project_id) %}
         <a href="{{ url_for('filter_edit', fid=f.id) }}" role="button" class="outline btn-sm">Edit</a>
         <form action="{{ url_for('filter_backfill', fid=f.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="project_id" value="{{ f.project_id if f.project_id else '' }}">
           <button type="submit" class="outline btn-sm"
                   hx-confirm="Apply this filter to existing {{ 'project' if f.project_id else 'whole-database' }} metadata now?">
@@ -52,8 +57,10 @@
           </button>
         </form>
         <form action="{{ url_for('filter_delete', fid=f.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline secondary btn-sm" hx-confirm="Delete this filter?">Delete</button>
         </form>
+        {% endif %}
       </td>
     </tr>
     {% else %}

@@ -35,16 +35,21 @@
       </td>
       <td>{{ project_names.get(g.project_id, g.project_id) if g.project_id else 'Global' }}</td>
       <td>
+{% if can_edit(g.project_id) %}
         <form action="{{ url_for('filter_group_toggle', gid=g.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline btn-sm {{ 'secondary' if not g.is_active else '' }}"
                   title="{{ 'Deactivate' if g.is_active else 'Activate' }}">
             {{ 'Active' if g.is_active else 'Paused' }}
           </button>
         </form>
+{% else %}{{ 'Active' if g.is_active else 'Paused' }}{% endif %}
       </td>
       <td class="actions">
+        {% if can_edit(g.project_id) %}
         <a href="{{ url_for('filter_group_edit', gid=g.id) }}" role="button" class="outline btn-sm">Edit</a>
         <form action="{{ url_for('filter_group_backfill', gid=g.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="project_id" value="{{ g.project_id if g.project_id else '' }}">
           <button type="submit" class="outline btn-sm"
                   hx-confirm="Apply this group's filters to existing {{ 'project' if g.project_id else 'whole-database' }} metadata now?">
@@ -52,8 +57,10 @@
           </button>
         </form>
         <form action="{{ url_for('filter_group_delete', gid=g.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline secondary btn-sm" hx-confirm="Delete this group? (Member filters are not deleted.)">Delete</button>
         </form>
+        {% endif %}
       </td>
     </tr>
     {% else %}

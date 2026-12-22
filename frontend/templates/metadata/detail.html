@@ -8,10 +8,13 @@
   </h2>
   <span>
     <a href="{{ url_for('metadata_search') }}" role="button" class="outline secondary btn-sm">← Back</a>
+    {% if can_edit(record.project_id) %}
     <form action="{{ url_for('metadata_delete', rid=record.id) }}" method="POST" style="display:inline;"
           onsubmit="return confirm('Delete metadata record #{{ record.id }}? This permanently removes it.');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="outline secondary btn-sm" style="color:#991b1b; border-color:#991b1b;">Delete</button>
     </form>
+    {% endif %}
   </span>
 </div>
 {% if record.interesting %}

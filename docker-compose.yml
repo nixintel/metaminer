@@ -178,6 +178,14 @@ services:
       - ./data:/app/data
     environment:
       - API_BASE_URL=http://api:8000
+      # Required: signs the session cookie that holds the API session token.
+      - SECRET_KEY=${SECRET_KEY:-}
+      - DEBUG=${DEBUG:-false}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
+      - UPLOAD_MAX_MB=${UPLOAD_MAX_MB:-500}
+      - GUI_LOGIN_MAX_FAILURES=${GUI_LOGIN_MAX_FAILURES:-20}
+      - GUI_LOGIN_WINDOW_MINUTES=${GUI_LOGIN_WINDOW_MINUTES:-15}
+      - TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-false}
     depends_on:
       api:
         condition: service_healthy

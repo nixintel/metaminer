@@ -5,8 +5,9 @@
   <h2>Task #{{ task.id }}</h2>
   <div>
     <a href="{{ url_for('tasks_list') }}" role="button" class="outline secondary btn-sm">← Back</a>
-    {% if task.status in ('pending', 'running') %}
+    {% if task.status in ('pending', 'running') and can_edit(task.project_id) %}
     <form action="{{ url_for('task_cancel', tid=task.id) }}" method="POST" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="outline secondary btn-sm"
               hx-confirm="Cancel this task?">Cancel Task</button>
     </form>

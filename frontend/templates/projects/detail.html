@@ -56,5 +56,59 @@
 <p>No metadata entries marked Interesting in this project yet. Mark entries from the
   <a href="{{ url_for('metadata_search') }}?project_id={{ project.id }}">metadata view</a>.</p>
 {% endif %}
+
+{% set can_manage = project.my_role in ('owner', 'admin') %}
+<h3 style="margin-top:2rem;">Members</h3>
+<p class="page-desc">Viewers can read this project. Editors can also submit work and delete metadata they obtained. The owner manages members and can delete anything.</p>
+<table>
+  <thead>
+    <tr><th>Email</th><th>Role</th><th>Added</th>{% if can_manage %}<th class="actions">Actions</th>{% endif %}</tr>
+  </thead>
+  <tbody>
+    {% for m in members %}
+    <tr>
+      <td>{{ m.email }}</td>
+      <td>{{ m.role }}</td>
+      <td>{{ (m.created_at or '')[:10] }}</td>
+      {% if can_manage %}
+      <td class="actions">
+        {% if m.role != 'owner' %}
+        <form action="{{ url_for('project_member_update', pid=project.id, uid=m.user_id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="role" value="{{ 'viewer' if m.role == 'editor' else 'editor' }}">
+          <button type="submit" class="outline btn-sm">Make {{ 'viewer' if m.role == 'editor' else 'editor' }}</button>
+        </form>
+        <form action="{{ url_for('project_member_remove', pid=project.id, uid=m.user_id) }}" method="POST" style="display:inline;"
+              onsubmit="return confirm('Remove {{ m.email }} from this project?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="outline secondary btn-sm">Remove</button>
+        </form>
+        <form action="{{ url_for('project_transfer', pid=project.id) }}" method="POST" style="display:inline;"
+              onsubmit="return confirm('Make {{ m.email }} the owner? You will become an editor.');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="user_id" value="{{ m.user_id }}">
+          <button type="submit" class="outline secondary btn-sm">Make owner</button>
+        </form>
+        {% endif %}
+      </td>
+      {% endif %}
+    </tr>
+    {% else %}
+    <tr><td colspan="4">No members.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if can_manage %}
+<form action="{{ url_for('project_member_add', pid=project.id) }}" method="POST"
+      style="display:flex; gap:0.5rem; align-items:end; max-width:640px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label style="flex:2;">Email <input type="email" name="email" required></label>
+  <label style="flex:1;">Role
+    <select name="role"><option value="viewer">viewer</option><option value="editor">editor</option></select>
+  </label>
+  <button type="submit">Add member</button>
+</form>
+{% endif %}
 {% endif %}
 {% endblock %}

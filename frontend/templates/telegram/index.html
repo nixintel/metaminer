@@ -28,10 +28,12 @@
 </div>
 
 {# ── Credentials ─────────────────────────────────────────────────────────────── #}
+{% if is_admin %}
 <h3>Credentials</h3>
 <article style="max-width: 500px;">
   <p>Set your Telegram API credentials from <a href="https://my.telegram.org/apps" target="_blank" rel="noopener">my.telegram.org/apps</a>.</p>
   <form action="{{ url_for('telegram_save_credentials') }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="api_id">API ID</label>
     <input type="text" id="api_id" name="api_id" required placeholder="12345678">
     <label for="api_hash">API Hash</label>
@@ -41,6 +43,7 @@
   {% if status.credentials_ok %}
   <hr>
   <form action="{{ url_for('telegram_remove_credentials') }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="outline secondary"
             hx-confirm="Remove stored Telegram credentials?">Remove Credentials</button>
   </form>
@@ -54,6 +57,7 @@
   {% if not auth_step %}
   <p>Send a login code to your Telegram account.</p>
   <form action="{{ url_for('telegram_auth_start_post') }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="phone">Phone Number (E.164 format)</label>
     <input type="tel" id="phone" name="phone" required placeholder="+447911123456">
     <button type="submit">Send Code</button>
@@ -61,6 +65,7 @@
   {% else %}
   <p>Enter the code sent to <strong>{{ auth_phone }}</strong>.</p>
   <form action="{{ url_for('telegram_auth_verify_post') }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="phone" value="{{ auth_phone }}">
     <label for="code">Login Code</label>
     <input type="text" id="code" name="code" required placeholder="12345" autofocus>
@@ -71,6 +76,7 @@
   {% endif %}
 </article>
 {% endif %}
+{% endif %}
 
 {# ── Immediate scrapes ────────────────────────────────────────────────────────── #}
 <h3 style="margin-top: 2rem;">Scrape Jobs</h3>
@@ -80,6 +86,7 @@
   <summary>Submit new scrape</summary>
   <article style="max-width: 640px; margin-top: 0.5rem;">
     <form action="{{ url_for('telegram_submit_scrape_post') }}" method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
         <div>
           <label>Project</label>
@@ -140,8 +147,9 @@
       <td style="font-size: 0.8rem;">{{ t.created_at[:16] | replace('T',' ') }}</td>
       <td class="actions">
         <a href="{{ url_for('task_detail', tid=t.id) }}" role="button" class="outline btn-sm">View</a>
-        {% if t.status in ('pending', 'running') %}
+        {% if t.status in ('pending', 'running') and can_edit(t.project_id) %}
         <form action="{{ url_for('telegram_cancel_scrape', tid=t.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline secondary btn-sm"
                   hx-confirm="Cancel this scrape?">Cancel</button>
         </form>
@@ -162,6 +170,7 @@
   <summary>Add new schedule</summary>
   <article style="max-width: 640px; margin-top: 0.5rem;">
     <form action="{{ url_for('telegram_create_scheduled') }}" method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
         <div>
           <label>Project</label>
@@ -213,18 +222,25 @@
       <td>{{ ss.project_id }}</td>
       <td>{{ (ss.frequency_seconds // 60) }}m</td>
       <td>
+{% if can_edit(ss.project_id) %}
         <form action="{{ url_for('telegram_toggle_scheduled', sid=ss.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline btn-sm {{ 'secondary' if not ss.is_active else '' }}">
             {{ 'Active' if ss.is_active else 'Paused' }}
           </button>
         </form>
+{% else %}{{ 'Active' if ss.is_active else 'Paused' }}
+{% endif %}
       </td>
       <td style="font-size: 0.8rem;">{{ ss.next_run_at[:16] | replace('T',' ') if ss.next_run_at else '—' }}</td>
       <td class="actions">
+{% if can_edit(ss.project_id) %}
         <form action="{{ url_for('telegram_delete_scheduled', sid=ss.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="outline secondary btn-sm"
                   hx-confirm="Delete this schedule?">Delete</button>
         </form>
+{% endif %}
       </td>
     </tr>
     {% else %}

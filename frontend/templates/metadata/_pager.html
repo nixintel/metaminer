@@ -20,6 +20,7 @@
     {% if pager.has_prev %}
     <form method="POST" hx-post="{{ url_for('metadata_query_results') }}"
           hx-target="#results-container" style="margin:0;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% include "metadata/_pager_qb_fields.html" with context %}
       <input type="hidden" name="qb_page" value="{{ pager.page - 1 }}">
       <button type="submit" class="outline secondary btn-sm" style="margin:0;">← Previous</button>
@@ -29,6 +30,7 @@
     {% if pager.has_next %}
     <form method="POST" hx-post="{{ url_for('metadata_query_results') }}"
           hx-target="#results-container" style="margin:0;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% include "metadata/_pager_qb_fields.html" with context %}
       <input type="hidden" name="qb_page" value="{{ pager.page + 1 }}">
       <button type="submit" class="outline secondary btn-sm" style="margin:0;">Next →</button>

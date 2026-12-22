@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Users – Metaminer{% endblock %}
+
+{% block page_description %}
+<p class="page-desc">Accounts that can log in. Administrators see and manage every project; other users see only the projects they are members of.</p>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h2>Users</h2>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th>Email</th>
+      <th>Role</th>
+      <th>Status</th>
+      <th>Last login</th>
+      <th class="actions">Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for u in users %}
+    <tr>
+      <td>{{ u.id }}</td>
+      <td>{{ u.email }}</td>
+      <td>{{ u.role }}</td>
+      <td>{{ 'active' if u.is_active else 'deactivated' }}</td>
+      <td>{{ (u.last_login_at or '—')[:16] }}</td>
+      <td class="actions">
+        <form action="{{ url_for('user_update', uid=u.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="role" value="{{ 'user' if u.role == 'admin' else 'admin' }}">
+          <button type="submit" class="outline btn-sm">Make {{ 'user' if u.role == 'admin' else 'admin' }}</button>
+        </form>
+        <form action="{{ url_for('user_update', uid=u.id) }}" method="POST" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="is_active" value="{{ 'false' if u.is_active else 'true' }}">
+          <button type="submit" class="outline secondary btn-sm">{{ 'Deactivate' if u.is_active else 'Reactivate' }}</button>
+        </form>
+        <details style="display:inline-block; margin:0;">
+          <summary class="btn-sm">Reset password</summary>
+          <form action="{{ url_for('user_update', uid=u.id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="New password" required>
+            <button type="submit" class="btn-sm">Set password</button>
+          </form>
+        </details>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6">No users.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h3>New user</h3>
+<form action="{{ url_for('user_create') }}" method="POST" style="max-width: 480px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Email <input type="email" name="email" required></label>
+  <label>Password <input type="password" name="password" minlength="12" autocomplete="new-password" required></label>
+  <label>Role
+    <select name="role">
+      <option value="user" selected>user</option>
+      <option value="admin">admin</option>
+    </select>
+  </label>
+  <button type="submit">Create user</button>
+</form>
+{% endblock %}

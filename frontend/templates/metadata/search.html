@@ -221,6 +221,7 @@
       hx-target="#results-container"
       hx-trigger="submit"
       hx-include="this">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
   <div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
     <label style="margin: 0;">Top-level operator:</label>

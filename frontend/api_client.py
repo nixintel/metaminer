@@ -1,35 +1,107 @@
-"""Synchronous HTTP client for the Metaminer FastAPI backend."""
+"""Synchronous HTTP client for the Metaminer FastAPI backend.
+
+Requests carry the logged-in user's session token (kept in the Flask session).
+A 401 from the API means the session ended: it is flagged on flask.g, and the
+GUI's after_request hook sends the browser to the login page.
+"""
 import os
+
 import httpx
+from flask import g, has_request_context, session
 
 _BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8000").rstrip("/")
 _API = _BASE_URL + "/api/v1"
 _TIMEOUT = 30
 
+TOKEN_KEY = "api_token"
+
+
+def _headers():
+    token = session.get(TOKEN_KEY) if has_request_context() else None
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _check(r):
+    if r.status_code == 401 and has_request_context():
+        g.api_logged_out = True
+    r.raise_for_status()
+    return r
+
+
+def _request(method, path, **kwargs):
+    r = httpx.request(method, f"{_API}{path}", headers=_headers(), timeout=_TIMEOUT, **kwargs)
+    return _check(r)
+
 
 def _get(path, **params):
     params = {k: v for k, v in params.items() if v is not None and v != ""}
-    r = httpx.get(f"{_API}{path}", params=params, timeout=_TIMEOUT)
-    r.raise_for_status()
-    return r.json()
+    return _request("GET", path, params=params).json()
 
 
 def _post(path, json=None):
-    r = httpx.post(f"{_API}{path}", json=json, timeout=_TIMEOUT)
-    r.raise_for_status()
-    return r.json()
+    return _request("POST", path, json=json).json()
+
+
+def _post_no_content(path, json=None):
+    return _request("POST", path, json=json).status_code
 
 
 def _patch(path, json=None):
-    r = httpx.patch(f"{_API}{path}", json=json, timeout=_TIMEOUT)
+    return _request("PATCH", path, json=json).json()
+
+
+def _delete(path):
+    return _request("DELETE", path).status_code
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+class LoginFailed(Exception):
+    def __init__(self, status_code, detail):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def login(email, password):
+    """{"token", "expires_at", "user"}; raises LoginFailed on a refused login."""
+    r = httpx.post(f"{_API}/auth/login", json={"email": email, "password": password},
+                   timeout=_TIMEOUT)
+    if r.status_code in (401, 422, 429):
+        try:
+            detail = r.json().get("detail")
+        except ValueError:
+            detail = None
+        if not isinstance(detail, str):
+            detail = "Incorrect email or password"
+        raise LoginFailed(r.status_code, detail)
     r.raise_for_status()
     return r.json()
 
 
-def _delete(path):
-    r = httpx.delete(f"{_API}{path}", timeout=_TIMEOUT)
-    r.raise_for_status()
-    return r.status_code
+def logout():
+    return _post_no_content("/auth/logout")
+
+
+def me():
+    return _get("/auth/me")
+
+
+def change_password(current_password, new_password):
+    return _post_no_content("/auth/password", json={
+        "current_password": current_password, "new_password": new_password})
+
+
+# ── Users (admin) ─────────────────────────────────────────────────────────────
+
+def list_users():
+    return _get("/users")
+
+def create_user(email, password, role="user"):
+    return _post("/users", json={"email": email, "password": password, "role": role})
+
+def update_user(uid, **kwargs):
+    return _patch(f"/users/{uid}", json={k: v for k, v in kwargs.items() if v is not None})
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
@@ -57,16 +129,35 @@ def update_project(pid, **kwargs):
 def delete_project(pid):
     return _delete(f"/projects/{pid}")
 
+def list_members(pid):
+    return _get(f"/projects/{pid}/members")
+
+def add_member(pid, email, role):
+    return _post(f"/projects/{pid}/members", json={"email": email, "role": role})
+
+def update_member(pid, uid, role):
+    return _patch(f"/projects/{pid}/members/{uid}", json={"role": role})
+
+def remove_member(pid, uid):
+    return _delete(f"/projects/{pid}/members/{uid}")
+
+def transfer_project(pid, uid):
+    return _post(f"/projects/{pid}/transfer", json={"user_id": uid})
+
 
 # ── Submissions ───────────────────────────────────────────────────────────────
 
-def submit_manual(project_id, paths, retain_files=False, pdf_mode=False):
-    return _post("/submissions/manual", json={
-        "project_id": project_id,
-        "paths": paths,
-        "retain_files": retain_files,
-        "pdf_mode": pdf_mode,
-    })
+def upload_files(project_id, files, retain_files=False, pdf_mode=False):
+    """Stream uploaded files to the API. `files` is a list of (filename, fileobj, mimetype)."""
+    r = httpx.post(
+        f"{_API}/submissions/upload",
+        headers=_headers(),
+        data={"project_id": str(project_id), "retain_files": str(bool(retain_files)).lower(),
+              "pdf_mode": str(bool(pdf_mode)).lower()},
+        files=[("files", f) for f in files],
+        timeout=None,  # large uploads; the API enforces its own size limit
+    )
+    return _check(r).json()
 
 
 # ── Crawl ─────────────────────────────────────────────────────────────────────
@@ -121,9 +212,7 @@ def bulk_delete_metadata(ids):
     return _post("/metadata/bulk-delete", json={"ids": ids})
 
 def query_metadata_tree(body):
-    r = httpx.post(f"{_API}/metadata/query", json=body, timeout=_TIMEOUT)
-    r.raise_for_status()
-    return r.json()
+    return _post("/metadata/query", json=body)
 
 
 # ── Filters (auto-tagging criteria) ─────────────────────────────────────────────

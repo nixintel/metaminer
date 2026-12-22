@@ -8,6 +8,7 @@
 </div>
 
 <form method="POST" action="{{ action }}" style="max-width: 640px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label for="name">Name</label>
   <input type="text" id="name" name="name" required
          value="{{ flt.name if flt else '' }}" placeholder="e.g. Invoices, Author emails">

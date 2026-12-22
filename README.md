@@ -28,19 +28,29 @@ cd metaminer
 
 # 2. Create your environment file
 cp .env.example .env
-# Edit .env if you need to change any defaults (database credentials, crawler settings, etc.)
+# Set SECRET_KEY (the GUI refuses to start without it):
+python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(32))" >> .env
+# Edit .env if you need to change any other defaults (database credentials, crawler settings, etc.)
 
 # 3. Build and start all services
+# The one-off `migrate` service applies database migrations first; the other services wait for it.
 docker compose up --build -d
 
-# 4. Verify everything is running
+# 4. Create the first admin account (prompts for a password, at least 12 characters)
+docker compose run --rm api python -m app.cli create-admin --email you@example.com
+
+# 5. Verify everything is running
 docker compose ps
 curl http://localhost:8000/healthcheck
 ```
 
-The web GUI is available at `http://localhost:5000`.
+The web GUI is available at `http://localhost:5000`. Log in with the admin account; admins create the other accounts on the **Users** page.
 
-The API is available at `http://localhost:8000`. Swagger UI is at `http://localhost:8000/docs` and ReDoc at `http://localhost:8000/redoc`.
+The API is available at `http://localhost:8000`. Swagger UI (`/docs`), ReDoc (`/redoc`) and `/openapi.json` are served only when `DEBUG=true`.
+
+Upgrading an existing install: `docker compose up --build -d` runs the migrations. The first `create-admin` takes ownership of any projects created before accounts existed.
+
+To apply migrations by hand: `docker compose run --rm migrate` (or `python -m app.cli db upgrade`).
 
 To stop the stack:
 ```bash
@@ -48,10 +58,49 @@ docker compose down
 ```
 ---
 
+## Accounts and access
+
+Everyone logs in. Accounts are created by admins (there is no sign-up), and passwords must be at least `PASSWORD_MIN_LENGTH` (12) characters. After `LOGIN_MAX_FAILURES` failed logins an account is locked for `LOGIN_LOCKOUT_MINUTES`. The GUI also limits failed logins per client IP (`GUI_LOGIN_MAX_FAILURES`).
+
+Each project has one owner and any number of members:
+
+| | Viewer | Editor | Owner | Admin |
+| --- | --- | --- | --- | --- |
+| See the project, its tasks, metadata and logs | ✓ | ✓ | ✓ | all projects |
+| Start crawls, uploads and schedules; edit filters; mark metadata | | ✓ | ✓ | ✓ |
+| Delete metadata | | only from their own tasks | ✓ | ✓ |
+| Rename or delete the project, manage members, transfer ownership | | | ✓ | ✓ |
+| Manage users, Telegram credentials, global filters, path submissions | | | | ✓ |
+
+Any user can create projects; project names are unique per owner. Records in a project you can't see return `404`; actions your role doesn't allow return `403`.
+
+---
+
 ## API Overview
 
 Base API prefix: `/api/v1`
-Interactive docs: `/docs` (Swagger UI) and `/redoc`
+Interactive docs: `/docs` (Swagger UI) and `/redoc`, when `DEBUG=true`
+
+Every endpoint except `/healthcheck` and `/auth/login` needs a session token. Log in, then send the token as a bearer header:
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "you@example.com", "password": "..."}' | python -c "import json,sys; print(json.load(sys.stdin)['token'])")
+
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/v1/projects
+```
+
+Tokens last `SESSION_TTL_HOURS` (12). The examples below leave the header out for brevity.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `POST` | `/api/v1/auth/login` | Email and password in, `{token, expires_at, user}` out |
+| `POST` | `/api/v1/auth/logout` | End this session |
+| `GET` | `/api/v1/auth/me` | The logged-in user |
+| `POST` | `/api/v1/auth/password` | Change password (`current_password`, `new_password`); ends your other sessions |
+| `GET`, `POST` | `/api/v1/users` | Admin: list or create users |
+| `GET`, `PATCH` | `/api/v1/users/{user_id}` | Admin: view, change role, deactivate or reset password |
 
 ---
 
@@ -81,6 +130,10 @@ Response:
 | `GET` | `/api/v1/projects/{project_id}` | Get a project by ID |
 | `PATCH` | `/api/v1/projects/{project_id}` | Update name or description |
 | `DELETE` | `/api/v1/projects/{project_id}` | Delete a project — returns `204` |
+| `GET` | `/api/v1/projects/{project_id}/members` | List members and roles |
+| `POST` | `/api/v1/projects/{project_id}/members` | Owner: add a user by email as `viewer` or `editor` |
+| `PATCH`, `DELETE` | `/api/v1/projects/{project_id}/members/{user_id}` | Owner: change a member's role or remove them |
+| `POST` | `/api/v1/projects/{project_id}/transfer` | Owner: make another member the owner (`{"user_id": ...}`) |
 
 **Create a project:**
 ```bash
@@ -97,7 +150,19 @@ Submit files for metadata extraction. Files and directories are processed as a b
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| `POST` | `/api/v1/submissions/manual` | Enqueue batch extraction across files/directories — async, returns `202` |
+| `POST` | `/api/v1/submissions/upload` | Upload files (multipart, field `files`, repeatable) — async, returns `202` |
+| `POST` | `/api/v1/submissions/manual` | Admin: extract files already on the server, under `MANUAL_SUBMIT_ROOTS` — async, returns `202` |
+
+**Upload files:**
+```bash
+curl -X POST http://localhost:8000/api/v1/submissions/upload \
+  -H "Authorization: Bearer $TOKEN" \
+  -F project_id=1 -F files=@report.pdf -F files=@slides.pptx
+```
+
+The whole upload is limited to `UPLOAD_MAX_MB` (500).
+
+**Path submissions** (`/submissions/manual`) read files from the server's own disk, so they are admin-only and limited to the folders listed in `MANUAL_SUBMIT_ROOTS` (empty by default, which disables them). Paths are resolved, symlinks included, before the check.
 
 **Request body:**
 ```json

@@ -33,6 +33,7 @@
     </a>
     {% elif export_form %}
     <form method="POST" action="{{ url_for('metadata_export_query') }}" style="margin:0; align-self:center;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="qb_operator" value="{{ export_form.operator }}">
       {% for c in export_form.conditions %}
       <input type="hidden" name="qb_field_{{ loop.index0 }}" value="{{ c.field }}">
@@ -73,6 +74,7 @@
         <td>{{ r.project_name or r.project_id }}</td>
         <td style="white-space:nowrap;">
           <a href="{{ url_for('metadata_detail', rid=r.id) }}">View</a>
+          {% if can_edit(r.project_id) %}
           <button type="button"
                   style="background:none; border:none; padding:0; margin-left:0.5rem; color:#991b1b; cursor:pointer; text-decoration:underline; font-size:inherit;"
                   hx-post="{{ url_for('metadata_delete', rid=r.id) }}"
@@ -80,6 +82,7 @@
                   hx-confirm="Delete metadata record #{{ r.id }}? This permanently removes it.">
             Delete
           </button>
+          {% endif %}
         </td>
         <td style="text-align:center;">{% with record=r %}{% include "metadata/_interesting_toggle.html" %}{% endwith %}</td>
       </tr>
@@ -172,7 +175,10 @@
     try {
       const resp = await fetch('{{ url_for("metadata_bulk_delete") }}', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content,
+        },
         body: JSON.stringify({ ids }),
       });
       const data = await resp.json().catch(() => ({}));

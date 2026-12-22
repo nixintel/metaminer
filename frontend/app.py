@@ -4,21 +4,295 @@ import json
 import logging
 import os
 import re
-import uuid
-from urllib.parse import urlencode
+import threading
+import time
+from urllib.parse import urlencode, urlsplit
 
 import httpx
-from flask import Flask, Response, flash, redirect, render_template, request, session, url_for
+from flask import (Flask, Response, abort, flash, g, redirect, render_template, request,
+                   session, url_for)
+from flask_wtf.csrf import CSRFProtect
 
 from frontend import api_client
 
-app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-key-change-in-prod")
-app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024  # 500 MB upload limit
-
-TEMP_DIR = os.environ.get("TEMP_DIR", "/app/data/temp")
-
 logger = logging.getLogger("metaminer.frontend")
+
+
+def _env_bool(name, default=False):
+    return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+DEBUG = _env_bool("DEBUG")
+
+app = Flask(__name__)
+_secret = os.environ.get("SECRET_KEY", "")
+if not _secret:
+    if not DEBUG:
+        raise RuntimeError(
+            "SECRET_KEY is not set. It signs the GUI's session cookie, which holds the "
+            "API session token. Set it in .env, e.g. SECRET_KEY=$(python -c "
+            "'import secrets; print(secrets.token_urlsafe(32))'). "
+            "(DEBUG=true allows a throwaway key for development.)")
+    import secrets
+    _secret = secrets.token_urlsafe(32)
+    logger.warning("SECRET_KEY not set; using a random key (DEBUG). Sessions end on restart.")
+app.secret_key = _secret
+app.config.update(
+    MAX_CONTENT_LENGTH=int(os.environ.get("UPLOAD_MAX_MB", "500")) * 1024 * 1024,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    # Set SESSION_COOKIE_SECURE=true when the GUI is served over HTTPS.
+    SESSION_COOKIE_SECURE=_env_bool("SESSION_COOKIE_SECURE"),
+    WTF_CSRF_TIME_LIMIT=None,  # the token lives as long as the session
+)
+csrf = CSRFProtect(app)
+
+
+# ── Login ─────────────────────────────────────────────────────────────────────
+
+class LoginLimiter:
+    """Failed GUI logins per client IP, in memory (per process).
+
+    The API also locks an email after repeated failures; this limits one address
+    guessing across many emails. Behind a reverse proxy every client shares the
+    proxy's IP, so set TRUST_PROXY_HEADERS=true there to use X-Forwarded-For.
+    """
+
+    def __init__(self, max_failures, window_seconds):
+        self.max_failures = max_failures
+        self.window = window_seconds
+        self._failures: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, ip, now):
+        times = [t for t in self._failures.get(ip, []) if now - t < self.window]
+        if times:
+            self._failures[ip] = times
+        else:
+            self._failures.pop(ip, None)
+        return times
+
+    def is_locked(self, ip):
+        with self._lock:
+            return len(self._recent(ip, time.monotonic())) >= self.max_failures
+
+    def record_failure(self, ip):
+        with self._lock:
+            now = time.monotonic()
+            self._failures[ip] = self._recent(ip, now) + [now]
+
+    def clear(self, ip):
+        with self._lock:
+            self._failures.pop(ip, None)
+
+
+login_limiter = LoginLimiter(
+    max_failures=int(os.environ.get("GUI_LOGIN_MAX_FAILURES", "20")),
+    window_seconds=int(os.environ.get("GUI_LOGIN_WINDOW_MINUTES", "15")) * 60,
+)
+
+if _env_bool("TRUST_PROXY_HEADERS"):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+# Endpoints reachable without logging in.
+_PUBLIC_ENDPOINTS = {"login", "login_post", "healthcheck", "static"}
+
+
+def _is_htmx():
+    return request.headers.get("HX-Request") == "true"
+
+
+def _to_login():
+    """Redirect to the login page, coming back here afterwards (GET only)."""
+    nxt = request.full_path.rstrip("?") if request.method == "GET" and not _is_htmx() else None
+    target = url_for("login", next=nxt) if nxt else url_for("login")
+    if _is_htmx():
+        # HTMX would swap a redirect's page into the fragment; send the whole page instead.
+        return Response(status=204, headers={"HX-Redirect": target})
+    return redirect(target)
+
+
+def _safe_next(target):
+    """Only follow same-site relative paths after login."""
+    if not target:
+        return None
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc or not target.startswith("/") or target.startswith("//"):
+        return None
+    return target
+
+
+@app.before_request
+def _require_login():
+    if request.endpoint in _PUBLIC_ENDPOINTS:
+        return None
+    if not session.get(api_client.TOKEN_KEY):
+        return _to_login()
+    g.user = session.get("user") or {}
+    return None
+
+
+@app.after_request
+def _session_ended(response):
+    # The API refused the token (expired, revoked or the user was deactivated).
+    if g.get("api_logged_out"):
+        session.clear()
+        flash("Your session has ended. Please log in again.", "error")
+        return _to_login()
+    return response
+
+
+@app.context_processor
+def _auth_context():
+    user = g.get("user") or {}
+    return {
+        "current_user": user,
+        "is_admin": user.get("role") == "admin",
+        "can_edit": _can_edit,
+        "project_role": _project_role,
+    }
+
+
+_ROLE_RANK = {"viewer": 1, "editor": 2, "owner": 3, "admin": 4}
+
+
+def _project_roles():
+    """{project_id: my_role} for the logged-in user, once per request."""
+    if "project_roles" not in g:
+        g.project_roles = {p["id"]: p.get("my_role") for p in _projects()}
+    return g.project_roles
+
+
+def _project_role(project_id):
+    if (g.get("user") or {}).get("role") == "admin":
+        return "admin"
+    return _project_roles().get(project_id)
+
+
+def _can_edit(project_id, minimum="editor"):
+    """Whether to show an action needing `minimum` on the project. The API decides;
+    this only hides buttons that would be refused. A None project means a global
+    filter or group, which only admins change."""
+    if project_id is None:
+        return (g.get("user") or {}).get("role") == "admin"
+    return _ROLE_RANK.get(_project_role(project_id), 0) >= _ROLE_RANK[minimum]
+
+
+def _require_admin_page():
+    if (g.get("user") or {}).get("role") != "admin":
+        abort(403)
+
+
+@app.get("/login")
+def login():
+    if session.get(api_client.TOKEN_KEY):
+        return redirect(url_for("dashboard"))
+    return render_template("auth/login.html", next=_safe_next(request.args.get("next")))
+
+
+@app.post("/login")
+def login_post():
+    ip = request.remote_addr or "unknown"
+    email = request.form.get("email", "").strip()
+    password = request.form.get("password", "")
+    nxt = _safe_next(request.form.get("next"))
+    if login_limiter.is_locked(ip):
+        flash("Too many failed logins from this address. Try again later.", "error")
+        return render_template("auth/login.html", next=nxt, email=email), 429
+    try:
+        result = api_client.login(email, password)
+    except api_client.LoginFailed as e:
+        if e.status_code == 401:
+            login_limiter.record_failure(ip)
+        flash(e.detail, "error")
+        return render_template("auth/login.html", next=nxt, email=email), e.status_code
+    except Exception as e:
+        flash(_api_error(e, "log in"), "error")
+        return render_template("auth/login.html", next=nxt, email=email), 502
+    login_limiter.clear(ip)
+    session.clear()  # new session on login: no fixation
+    session.permanent = False
+    session[api_client.TOKEN_KEY] = result["token"]
+    user = result["user"]
+    session["user"] = {"id": user["id"], "email": user["email"], "role": user["role"]}
+    return redirect(nxt or url_for("dashboard"))
+
+
+@app.post("/logout")
+def logout():
+    try:
+        api_client.logout()
+    except Exception:
+        pass  # the session is cleared here either way
+    g.pop("api_logged_out", None)
+    session.clear()
+    flash("Logged out.", "success")
+    return redirect(url_for("login"))
+
+
+@app.get("/account")
+def account():
+    return render_template("auth/account.html")
+
+
+@app.post("/account/password")
+def account_password():
+    current = request.form.get("current_password", "")
+    new = request.form.get("new_password", "")
+    if new != request.form.get("confirm_password", ""):
+        flash("The new passwords don't match.", "error")
+        return redirect(url_for("account"))
+    try:
+        api_client.change_password(current, new)
+        flash("Password changed. Other sessions have been logged out.", "success")
+    except Exception as e:
+        flash(_api_error(e, "change password"), "error")
+    return redirect(url_for("account"))
+
+
+# ── Users (admin) ─────────────────────────────────────────────────────────────
+
+@app.get("/users")
+def users_list():
+    _require_admin_page()
+    users = []
+    try:
+        users = api_client.list_users()
+    except Exception as e:
+        flash(_api_error(e, "load users"), "error")
+    return render_template("users/list.html", users=users)
+
+
+@app.post("/users/new")
+def user_create():
+    _require_admin_page()
+    try:
+        u = api_client.create_user(request.form.get("email", "").strip(),
+                                   request.form.get("password", ""),
+                                   request.form.get("role", "user"))
+        flash(f"User {u['email']} created.", "success")
+    except Exception as e:
+        flash(_api_error(e, "create user"), "error")
+    return redirect(url_for("users_list"))
+
+
+@app.post("/users/<int:uid>/update")
+def user_update(uid):
+    _require_admin_page()
+    changes = {}
+    if request.form.get("role") in ("admin", "user"):
+        changes["role"] = request.form["role"]
+    if request.form.get("is_active") in ("true", "false"):
+        changes["is_active"] = request.form["is_active"] == "true"
+    if request.form.get("password"):
+        changes["password"] = request.form["password"]
+    try:
+        api_client.update_user(uid, **changes)
+        flash("User updated.", "success")
+    except Exception as e:
+        flash(_api_error(e, "update user"), "error")
+    return redirect(url_for("users_list"))
 
 
 def _api_error(e: Exception, action: str = "complete this action") -> str:
@@ -27,15 +301,23 @@ def _api_error(e: Exception, action: str = "complete this action") -> str:
             detail = e.response.json().get("detail", str(e))
         except Exception:
             detail = str(e)
+        if not isinstance(detail, str):  # FastAPI validation errors are a list
+            detail = "; ".join(str(d.get("msg", d)) if isinstance(d, dict) else str(d)
+                               for d in detail)
         return f"API error: {detail}"
     return f"Could not {action}: {e}"
 
 
-def _projects():
+def _projects(min_role=None):
     try:
-        return api_client.list_projects()
+        projects = api_client.list_projects()
     except Exception:
         return []
+    if min_role:
+        is_admin = (g.get("user") or {}).get("role") == "admin"
+        projects = [p for p in projects
+                    if is_admin or _ROLE_RANK.get(p.get("my_role"), 0) >= _ROLE_RANK[min_role]]
+    return projects
 
 
 def _filters():
@@ -63,23 +345,6 @@ def _safe_upload_name(filename: str) -> str:
     name = (filename or "").replace("\\", "/").split("/")[-1]
     name = _UNSAFE_FILENAME_CHARS.sub("_", name).strip().strip(".")
     return name or "upload"
-
-
-def _save_upload(file) -> str:
-    """Save an uploaded FileStorage object to the shared temp dir. Returns the saved path.
-
-    Preserves the original filename (incl. non-Latin scripts and the extension) so it
-    appears in the extracted metadata and so exiftool sees the correct extension. A short
-    uuid suffix is added only on a name collision.
-    """
-    os.makedirs(TEMP_DIR, exist_ok=True)
-    safe = _safe_upload_name(file.filename)
-    path = os.path.join(TEMP_DIR, safe)
-    if os.path.exists(path):
-        stem, ext = os.path.splitext(safe)
-        path = os.path.join(TEMP_DIR, f"{stem}_{uuid.uuid4().hex[:8]}{ext}")
-    file.save(path)
-    return path
 
 
 # ── CSV export helpers ──────────────────────────────────────────────────────
@@ -301,8 +566,13 @@ def project_detail(pid):
         flash(_api_error(e, "load project"), "error")
         if project is None:
             return redirect(url_for("projects_list"))
+    members = []
+    try:
+        members = api_client.list_members(pid)
+    except Exception as e:
+        flash(_api_error(e, "load members"), "error")
     return render_template("projects/detail.html", project=project,
-                           records=records, truncated=truncated)
+                           records=records, truncated=truncated, members=members)
 
 
 @app.get("/projects/new")
@@ -362,12 +632,53 @@ def project_delete(pid):
     return redirect(url_for("projects_list"))
 
 
+@app.post("/projects/<int:pid>/members")
+def project_member_add(pid):
+    try:
+        api_client.add_member(pid, request.form.get("email", "").strip(),
+                              request.form.get("role", "viewer"))
+        flash("Member added.", "success")
+    except Exception as e:
+        flash(_api_error(e, "add member"), "error")
+    return redirect(url_for("project_detail", pid=pid))
+
+
+@app.post("/projects/<int:pid>/members/<int:uid>")
+def project_member_update(pid, uid):
+    try:
+        api_client.update_member(pid, uid, request.form.get("role", "viewer"))
+        flash("Member updated.", "success")
+    except Exception as e:
+        flash(_api_error(e, "update member"), "error")
+    return redirect(url_for("project_detail", pid=pid))
+
+
+@app.post("/projects/<int:pid>/members/<int:uid>/remove")
+def project_member_remove(pid, uid):
+    try:
+        api_client.remove_member(pid, uid)
+        flash("Member removed.", "success")
+    except Exception as e:
+        flash(_api_error(e, "remove member"), "error")
+    return redirect(url_for("project_detail", pid=pid))
+
+
+@app.post("/projects/<int:pid>/transfer")
+def project_transfer(pid):
+    try:
+        api_client.transfer_project(pid, request.form.get("user_id", type=int))
+        flash("Ownership transferred.", "success")
+    except Exception as e:
+        flash(_api_error(e, "transfer ownership"), "error")
+    return redirect(url_for("project_detail", pid=pid))
+
+
 # ── Submit: Manual ────────────────────────────────────────────────────────────
 
 @app.get("/submit/manual")
 def submit_manual():
     default_project_id = request.args.get("project_id", type=int)
-    return render_template("submit/manual.html", projects=_projects(),
+    return render_template("submit/manual.html", projects=_projects("editor"),
                            default_project_id=default_project_id)
 
 
@@ -386,9 +697,12 @@ def submit_manual_post():
         flash("Please select at least one file or folder.", "error")
         return redirect(url_for("submit_manual"))
     try:
-        paths = [_save_upload(f) for f in all_uploads]
-        task = api_client.submit_manual(project_id, paths, retain_files, pdf_mode)
-        flash(f"Manual job queued with {len(paths)} file(s). Task ID: {task.get('id')}", "success")
+        task = api_client.upload_files(
+            project_id,
+            [(_safe_upload_name(f.filename), f.stream, f.mimetype or "application/octet-stream")
+             for f in all_uploads],
+            retain_files, pdf_mode)
+        flash(f"Manual job queued with {len(all_uploads)} file(s). Task ID: {task.get('id')}", "success")
         return redirect(url_for("task_detail", tid=task.get("id")))
     except Exception as e:
         flash(_api_error(e, "submit files"), "error")
@@ -400,7 +714,7 @@ def submit_manual_post():
 @app.get("/submit/crawl")
 def submit_crawl():
     project_id = request.args.get("project_id", "")
-    return render_template("submit/crawl.html", projects=_projects(),
+    return render_template("submit/crawl.html", projects=_projects("editor"),
                            form={"project_id": str(project_id)})
 
 
@@ -432,7 +746,7 @@ def submit_crawl_post():
 
     if not project_id or not urls:
         flash("Project and at least one URL are required.", "error")
-        return render_template("submit/crawl.html", projects=_projects(), form=form)
+        return render_template("submit/crawl.html", projects=_projects("editor"), form=form)
     try:
         task = api_client.submit_crawl(
             project_id=project_id,
@@ -450,7 +764,7 @@ def submit_crawl_post():
         return redirect(url_for("task_detail", tid=task.get("id")))
     except Exception as e:
         flash(_api_error(e, "submit crawl"), "error")
-    return render_template("submit/crawl.html", projects=_projects(), form=form)
+    return render_template("submit/crawl.html", projects=_projects("editor"), form=form)
 
 
 # ── Tasks ─────────────────────────────────────────────────────────────────────
@@ -775,7 +1089,7 @@ def scheduled_crawls_list():
 @app.get("/scheduled-crawls/new")
 def scheduled_crawl_new():
     return render_template("scheduled_crawls/form.html", schedule=None,
-                           projects=_projects(), action=url_for("scheduled_crawl_create"))
+                           projects=_projects("editor"), action=url_for("scheduled_crawl_create"))
 
 
 @app.post("/scheduled-crawls/new")
@@ -813,7 +1127,7 @@ def scheduled_crawl_edit(sid):
         flash(_api_error(e, "load schedule"), "error")
         return redirect(url_for("scheduled_crawls_list"))
     return render_template("scheduled_crawls/form.html", schedule=schedule,
-                           projects=_projects(), action=url_for("scheduled_crawl_update", sid=sid))
+                           projects=_projects("editor"), action=url_for("scheduled_crawl_update", sid=sid))
 
 
 @app.post("/scheduled-crawls/<int:sid>/edit")
@@ -887,7 +1201,7 @@ def filters_list():
 
 @app.get("/filters/new")
 def filter_new():
-    return render_template("filters/form.html", flt=None, projects=_projects(),
+    return render_template("filters/form.html", flt=None, projects=_projects("editor"),
                            default_email_regex=DEFAULT_EMAIL_REGEX,
                            action=url_for("filter_create"))
 
@@ -927,7 +1241,7 @@ def filter_edit(fid):
     except Exception as e:
         flash(_api_error(e, "load filter"), "error")
         return redirect(url_for("filters_list"))
-    return render_template("filters/form.html", flt=flt, projects=_projects(),
+    return render_template("filters/form.html", flt=flt, projects=_projects("editor"),
                            default_email_regex=DEFAULT_EMAIL_REGEX,
                            action=url_for("filter_update", fid=fid))
 
@@ -1000,7 +1314,7 @@ def filter_groups_list():
 
 @app.get("/filter-groups/new")
 def filter_group_new():
-    return render_template("filter_groups/form.html", group=None, projects=_projects(),
+    return render_template("filter_groups/form.html", group=None, projects=_projects("editor"),
                            filters=_filters(), action=url_for("filter_group_create"))
 
 
@@ -1037,7 +1351,7 @@ def filter_group_edit(gid):
     except Exception as e:
         flash(_api_error(e, "load filter group"), "error")
         return redirect(url_for("filter_groups_list"))
-    return render_template("filter_groups/form.html", group=group, projects=_projects(),
+    return render_template("filter_groups/form.html", group=group, projects=_projects("editor"),
                            filters=_filters(), action=url_for("filter_group_update", gid=gid))
 
 
@@ -1112,7 +1426,7 @@ def _telegram_page(**kwargs):
         status=status,
         scrapes=scrapes,
         scheduled_scrapes=scheduled_scrapes,
-        projects=_projects(),
+        projects=_projects("editor"),
         **kwargs,
     )
 
