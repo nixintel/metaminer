@@ -119,12 +119,12 @@ class TestTaskResponseTelegramChannel:
         resp = _make_task_response(config_json="not valid json {{")
         assert resp.telegram_channel is None
 
-    def test_crawl_url_is_none_for_telegram_task(self):
+    def test_crawl_urls_empty_for_telegram_task(self):
         # telegram tasks have channel, not url
         resp = _make_task_response(
             config_json=json.dumps({"channel": "@testchannel"})
         )
-        assert resp.crawl_url is None
+        assert resp.crawl_urls == []
 
     def test_channel_with_at_prefix_preserved(self):
         resp = _make_task_response(
