@@ -11,9 +11,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Install pinned Python dependencies (see "Updating dependencies" in README.md).
+# Build with --build-arg INSTALL_DEV=true to include the test tools.
+ARG INSTALL_DEV=false
+COPY requirements.txt requirements-dev.txt ./
+RUN if [ "$INSTALL_DEV" = "true" ]; then req=requirements-dev.txt; else req=requirements.txt; fi \
+    && pip install --no-cache-dir --require-hashes -r "$req"
 
 # Copy application code
 COPY . .

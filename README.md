@@ -327,6 +327,13 @@ curl "http://localhost:8000/api/v1/logs?level=ERROR&limit=50"
 
 ## Running Tests
 
+The production image doesn't include the test tools. Rebuild the `api` image with them first:
+
+```bash
+docker compose build --build-arg INSTALL_DEV=true api
+docker compose up -d api
+```
+
 **Unit tests** (no infrastructure required):
 
 ```bash
@@ -348,3 +355,23 @@ docker compose exec -e TEST_DATABASE_URL=postgresql+asyncpg://metaminer:metamine
 ```bash
 docker compose exec -e TEST_DATABASE_URL=postgresql+asyncpg://metaminer:metaminer@postgres:5432/metaminer_test api pytest -v
 ```
+
+CI runs the same unit and integration tests on every push (`.github/workflows/tests.yml`).
+
+---
+
+## Updating dependencies
+
+Dependencies are pinned with hashes. Edit the top-level files, then regenerate the lock files with [uv](https://docs.astral.sh/uv/):
+
+| Edit | Generated lock | Used by |
+|---|---|---|
+| `requirements.in` | `requirements.txt` | Docker image |
+| `requirements-dev.in` | `requirements-dev.txt` | Tests and CI |
+
+```bash
+uv pip compile requirements.in -o requirements.txt --universal --python-version 3.12 --generate-hashes
+uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.12 --generate-hashes
+```
+
+Always regenerate both, in that order: the dev lock is constrained to the versions in `requirements.txt`. Add `--upgrade` to move everything to the latest allowed versions. CI fails if the lock files are out of date with the `.in` files.
