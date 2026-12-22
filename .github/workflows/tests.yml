@@ -1,0 +1,93 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.14.0"
+
+jobs:
+  lock-check:
+    name: Lock files up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Regenerate lock files
+        run: |
+          uv pip compile requirements.in -o requirements.txt --universal --python-version 3.12 --generate-hashes --quiet
+          uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.12 --generate-hashes --quiet
+      - name: Fail if they changed
+        run: git diff --exit-code -- requirements.txt requirements-dev.txt
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install exiftool
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libimage-exiftool-perl libarchive-zip-perl
+      - name: Install dependencies
+        run: pip install --require-hashes -r requirements-dev.txt
+      - name: Run unit tests
+        run: pytest -m unit -v
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: metaminer
+          POSTGRES_PASSWORD: metaminer
+          POSTGRES_DB: metaminer_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U metaminer"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://metaminer:metaminer@localhost:5432/metaminer_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install exiftool
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libimage-exiftool-perl libarchive-zip-perl
+      - name: Install dependencies
+        run: pip install --require-hashes -r requirements-dev.txt
+      - name: Run integration tests
+        run: pytest -m integration -v
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build -t metaminer:ci .
+      - name: Smoke-test imports
+        run: docker run --rm metaminer:ci python -c "import app.main, frontend.app, app.workers.celery_app"
