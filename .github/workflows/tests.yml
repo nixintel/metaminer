@@ -33,7 +33,7 @@ jobs:
         run: git diff --exit-code -- requirements.txt requirements-dev.txt
 
   unit:
-    name: Unit tests
+    name: Unit and local tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +48,8 @@ jobs:
         run: pip install --require-hashes -r requirements-dev.txt
       - name: Run unit tests
         run: pytest -m unit -v
+      - name: Run local-server and exiftool tests
+        run: pytest -m local -v
 
   integration:
     name: Integration tests

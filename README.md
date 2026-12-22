@@ -340,6 +340,12 @@ docker compose up -d api
 docker compose exec api pytest -m unit -v
 ```
 
+**Local tests** (start local HTTP servers and a proxy, and run exiftool; no database or internet needed):
+
+```bash
+docker compose exec api pytest -m local -v
+```
+
 **Integration tests** (requires the postgres service to be running):
 
 ```bash
