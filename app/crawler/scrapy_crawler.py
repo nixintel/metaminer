@@ -39,14 +39,15 @@ class MetaminerSpider(CrawlSpider):
     ):
         self.start_urls = [start_url]
         parsed = urlparse(start_url)
-        self.start_domain = parsed.netloc
+        self.start_domain = parsed.hostname or parsed.netloc
 
         # When allow_cross_domain=False (default), restrict the crawl to the
         # start URL's domain via Scrapy's OffsiteMiddleware.  When True, leave
         # allowed_domains unset so off-site links (CDN hosts, asset servers, etc.)
-        # are followed freely.
+        # are followed freely. OffsiteMiddleware compares against the bare
+        # hostname, so this must not include a port.
         if not allow_cross_domain:
-            self.allowed_domains = [parsed.netloc]
+            self.allowed_domains = [self.start_domain]
 
         self.target_extensions = set(
             e.lower().lstrip(".")
