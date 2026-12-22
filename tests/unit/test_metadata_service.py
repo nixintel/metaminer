@@ -110,3 +110,28 @@ class TestMakeRecord:
     def test_none_version(self):
         record = _make_record(submission_id=1, meta={}, pdf_variant=None, version=None)
         assert record.exiftool_version is None
+
+
+class TestExiftoolVersionCache:
+    def test_version_is_looked_up_once_per_process(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from app.services import exiftool as ex
+
+        run = MagicMock(return_value=MagicMock(returncode=0, stdout="13.25\n"))
+        monkeypatch.setattr(ex, "_version", None)
+        monkeypatch.setattr(ex.subprocess, "run", run)
+
+        assert ex.get_exiftool_version() == "13.25"
+        assert ex.get_exiftool_version() == "13.25"
+        assert run.call_count == 1
+
+    def test_failure_is_not_cached(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from app.services import exiftool as ex
+
+        run = MagicMock(side_effect=[FileNotFoundError(), MagicMock(returncode=0, stdout="13.25\n")])
+        monkeypatch.setattr(ex, "_version", None)
+        monkeypatch.setattr(ex.subprocess, "run", run)
+
+        assert ex.get_exiftool_version() is None
+        assert ex.get_exiftool_version() == "13.25"

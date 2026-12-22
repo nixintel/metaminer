@@ -1,9 +1,7 @@
-import subprocess
 import logging
 from pathlib import Path
-from app.services.exiftool import extract_metadata, ExiftoolError
+from app.services.exiftool import extract_metadata, run_exiftool, ExiftoolError
 from app.services.file_service import make_temp_copy, delete_file_safe
-from config import settings
 
 logger = logging.getLogger("metaminer.pdf_service")
 
@@ -57,12 +55,13 @@ def extract_pdf_both_variants(file_path: str | Path) -> tuple[dict, dict | None]
     exiftool_backup = Path(str(temp_copy) + "_original")
 
     try:
-        result = subprocess.run(
-            [settings.EXIFTOOL_PATH, "-PDF-update:all=", str(temp_copy)],
-            capture_output=True,
-            text=True,
-            timeout=settings.EXIFTOOL_TIMEOUT_SECONDS,
-        )
+        try:
+            result = run_exiftool(["-PDF-update:all=", str(temp_copy)])
+        except ExiftoolError as e:
+            # Timeout or crash. Previously a timeout here escaped as TimeoutExpired;
+            # treat it like the other rollback failures and keep the original.
+            logger.warning(f"PDF rollback command failed for {file_path}: {e}")
+            return original_meta, None
         if result.returncode != 0:
             stderr = result.stderr.strip()
             if _is_structural_pdf_error(stderr):
