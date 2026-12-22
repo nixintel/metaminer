@@ -3,6 +3,7 @@
 Used by Alembic (migrations/env.py) and anything else that needs the full schema.
 Add new model modules here.
 """
+import app.models.user  # noqa: F401
 import app.models.project  # noqa: F401
 import app.models.task  # noqa: F401
 import app.models.file_submission  # noqa: F401

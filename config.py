@@ -244,6 +244,17 @@ class Settings(BaseSettings):
     LOG_MAX_FILE_SIZE_MB: int = 50
     LOG_BACKUP_COUNT: int = 5
 
+    # --- Accounts and login ---
+    SESSION_TTL_HOURS: int = 12           # a login lasts this long, then sign in again
+    PASSWORD_MIN_LENGTH: int = 12
+    LOGIN_MAX_FAILURES: int = 5           # failed logins per account before a lockout...
+    LOGIN_LOCKOUT_MINUTES: int = 15       # ...lasting this long (counted in Redis)
+    # Folders an admin may submit by server path (POST /submissions/manual).
+    # Empty disables path submissions; everyone else uploads files instead.
+    MANUAL_SUBMIT_ROOTS: list[Path] = []
+    # Upload limit for POST /submissions/upload, per request.
+    UPLOAD_MAX_MB: int = 500
+
     # --- API ---
     API_PREFIX: str = "/api/v1"
     DOCS_URL: str = "/docs"

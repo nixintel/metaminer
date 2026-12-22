@@ -34,6 +34,11 @@ class ScheduledCrawl(Base):
     # Schedule state
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # The user who started this schedule; copied onto each task it starts.
+    # NULL for work started before accounts existed, and for system tasks.
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     project: Mapped["Project"] = relationship("Project")

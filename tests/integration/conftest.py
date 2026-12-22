@@ -17,15 +17,7 @@ import pytest
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 
 # Import all models so Base.metadata knows about every table
-import app.models.project
-import app.models.task
-import app.models.file_submission
-import app.models.metadata_record
-import app.models.log_entry
-import app.models.scheduled_crawl
-import app.models.filter_criteria
-import app.models.filter_group
-import app.models.metadata_filter_match
+import app.models.registry  # noqa: F401
 from app.database import Base
 
 TEST_DATABASE_URL = os.getenv(

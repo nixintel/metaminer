@@ -191,3 +191,71 @@ def test_legacy_database_missing_tables_is_refused(database_url):
 
     assert "alembic_version" not in {r["tablename"] for r in _fetch(
         database_url, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
+
+
+# --- revision 0002: accounts ---------------------------------------------------------
+
+def test_downgrade_and_upgrade_round_trip(database_url):
+    from alembic import command
+
+    db_migrate.upgrade(database_url)
+    command.downgrade(db_migrate.alembic_config(database_url), "0001")
+    command.upgrade(db_migrate.alembic_config(database_url), "head")
+
+    _assert_at_head_and_matches_models(database_url)
+
+
+def test_create_admin_claims_legacy_projects(database_url, monkeypatch):
+    from app import cli
+    from config import settings
+
+    _load_legacy(database_url)
+    _sql(database_url, """
+        INSERT INTO public.projects (id, name, created_at, updated_at) VALUES
+            (1, 'Alpha', now(), now()), (2, 'Beta', now(), now());
+    """)
+    db_migrate.upgrade(database_url)
+    monkeypatch.setattr(settings, "DATABASE_URL", database_url)
+
+    user_id, claimed = asyncio.run(cli._create_admin_async("Admin@Example.com ", "a-long-password-1"))
+
+    assert claimed == 2
+    rows = _fetch(database_url, "SELECT id, owner_id FROM projects ORDER BY id")
+    assert [(r["id"], r["owner_id"]) for r in rows] == [(1, user_id), (2, user_id)]
+    members = _fetch(database_url, "SELECT project_id, user_id, role FROM project_members ORDER BY project_id")
+    assert [(m["project_id"], m["user_id"], m["role"]) for m in members] == [
+        (1, user_id, "owner"), (2, user_id, "owner")]
+    user = _fetch(database_url, "SELECT email, role, password_hash FROM users")[0]
+    assert user["email"] == "admin@example.com" and user["role"] == "admin"
+    assert user["password_hash"].startswith("$argon2id$")
+
+    with pytest.raises(ValueError, match="already exists"):
+        asyncio.run(cli._create_admin_async("admin@example.com", "a-long-password-1"))
+
+
+def test_project_names_are_unique_per_owner(database_url):
+    db_migrate.upgrade(database_url)
+    _sql(database_url, """
+        INSERT INTO users (id, email, role, created_at, updated_at) VALUES
+            (1, 'a@x', 'user', now(), now()), (2, 'b@x', 'user', now(), now());
+        INSERT INTO projects (name, owner_id, created_at, updated_at) VALUES
+            ('Same', 1, now(), now()), ('Same', 2, now(), now());
+    """)
+    with pytest.raises(asyncpg.UniqueViolationError):
+        _sql(database_url, "INSERT INTO projects (name, owner_id, created_at, updated_at) "
+                           "VALUES ('Same', 1, now(), now())")
+
+
+def test_a_project_has_at_most_one_owner(database_url):
+    db_migrate.upgrade(database_url)
+    _sql(database_url, """
+        INSERT INTO users (id, email, role, created_at, updated_at) VALUES
+            (1, 'a@x', 'user', now(), now()), (2, 'b@x', 'user', now(), now());
+        INSERT INTO projects (id, name, owner_id, created_at, updated_at) VALUES (1, 'P', 1, now(), now());
+        INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (1, 1, 'owner', now());
+    """)
+    with pytest.raises(asyncpg.UniqueViolationError):
+        _sql(database_url, "INSERT INTO project_members (project_id, user_id, role, created_at) "
+                           "VALUES (1, 2, 'owner', now())")
+    _sql(database_url, "INSERT INTO project_members (project_id, user_id, role, created_at) "
+                       "VALUES (1, 2, 'editor', now())")

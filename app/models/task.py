@@ -17,6 +17,11 @@ class Task(Base):
     project_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=True
     )
+    # The user who started this (for scheduled runs, the schedule's creator).
+    # NULL for work started before accounts existed, and for system tasks.
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     task_type: Mapped[str] = mapped_column(String(20), nullable=False)  # 'manual' | 'crawl' | 'telegram' | 'filter_backfill'
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="pending"
