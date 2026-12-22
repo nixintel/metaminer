@@ -47,9 +47,9 @@ jobs:
       - name: Install dependencies
         run: pip install --require-hashes -r requirements-dev.txt
       - name: Run unit tests
-        run: pytest -m unit -v
+        run: ./.github/run-pytest.sh -m unit
       - name: Run local-server and exiftool tests
-        run: pytest -m local -v
+        run: ./.github/run-pytest.sh -m local
 
   integration:
     name: Integration tests
@@ -82,7 +82,7 @@ jobs:
       - name: Install dependencies
         run: pip install --require-hashes -r requirements-dev.txt
       - name: Run integration tests
-        run: pytest -m integration -v
+        run: ./.github/run-pytest.sh -m integration
 
   docker:
     name: Docker image builds
