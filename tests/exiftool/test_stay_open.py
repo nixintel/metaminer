@@ -135,7 +135,9 @@ def test_missing_file_raises(tmp_path, monkeypatch):
         ex.extract_metadata(tmp_path / "nope.pdf")
 
 
-def test_pdf_rollback_still_recovers_previous_version(tmp_path):
+def test_pdf_rollback_still_recovers_previous_version(tmp_path, monkeypatch):
+    from config import settings
+    monkeypatch.setattr(settings, "TEMP_DIR", tmp_path / "temp")  # default is /app/data/temp
     pdf = make_pdf(tmp_path / "edited.pdf", "Original Author")
     subprocess.run(["exiftool", "-overwrite_original", "-PDF:Author=Changed Author", str(pdf)],
                    check=True, capture_output=True)
