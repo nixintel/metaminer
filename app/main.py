@@ -1,12 +1,16 @@
 import asyncio
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 import logging
 
 from config import settings
 from app.utils.logging_config import configure_logging, drain_log_queue
-from app.routers import health, projects, submissions, crawl, tasks, metadata, logs, scheduled_crawls, telegram, filters, filter_groups
+from app.auth import current_user
+from app.routers import (
+    auth, health, projects, submissions, crawl, tasks, metadata, logs, scheduled_crawls,
+    telegram, filters, filter_groups, users,
+)
 import app.models.registry  # noqa: F401  (load every model so relationships resolve)
 
 
@@ -26,29 +30,28 @@ async def lifespan(app: FastAPI):
     await asyncio.gather(drain_task, return_exceptions=True)
 
 
+# API docs expose every route and schema, and sit outside the routers (so the
+# login requirement doesn't cover them): only serve them in debug mode.
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    docs_url=settings.DOCS_URL,
-    redoc_url=settings.REDOC_URL,
+    docs_url=settings.DOCS_URL if settings.DEBUG else None,
+    redoc_url=settings.REDOC_URL if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
     lifespan=lifespan,
 )
 
-# Healthcheck at root level (not under /api/v1)
+# Public routes: the healthcheck (root level, not under /api/v1) and login.
 app.include_router(health.router)
+app.include_router(auth.public_router, prefix=settings.API_PREFIX)
 
-# API routes
-prefix = settings.API_PREFIX
-app.include_router(projects.router, prefix=prefix)
-app.include_router(submissions.router, prefix=prefix)
-app.include_router(crawl.router, prefix=prefix)
-app.include_router(tasks.router, prefix=prefix)
-app.include_router(metadata.router, prefix=prefix)
-app.include_router(logs.router, prefix=prefix)
-app.include_router(scheduled_crawls.router, prefix=prefix)
-app.include_router(telegram.router, prefix=prefix)
-app.include_router(filters.router, prefix=prefix)
-app.include_router(filter_groups.router, prefix=prefix)
+# Everything else requires login. Routers are mounted under this parent, so any
+# new route is protected by default.
+api = APIRouter(prefix=settings.API_PREFIX, dependencies=[Depends(current_user)])
+for module in (auth, users, projects, submissions, crawl, tasks, metadata, logs,
+               scheduled_crawls, telegram, filters, filter_groups):
+    api.include_router(module.router)
+app.include_router(api)
 
 
 @app.exception_handler(Exception)

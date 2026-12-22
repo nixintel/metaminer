@@ -4,11 +4,12 @@ from sqlalchemy import text
 from app.database import AsyncSessionLocal
 import redis.asyncio as aioredis
 from config import settings
+from app.auth import policy
 
 router = APIRouter(tags=["health"])
 
 
-@router.get("/healthcheck")
+@router.get("/healthcheck", dependencies=[policy("public")])
 async def healthcheck(response: Response):
     status = {}
 

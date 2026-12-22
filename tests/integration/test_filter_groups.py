@@ -28,7 +28,7 @@ from app.schemas.filter_group import FilterGroupCreate, FilterGroupBackfillReque
 # ── Group CRUD + scope eligibility (router functions, called directly) ──────────
 
 class TestGroupCrud:
-    async def test_create_group_with_members(self, db):
+    async def test_create_group_with_members(self, db, admin_user):
         p = Project(name="GC")
         db.add(p)
         await db.flush()
@@ -38,12 +38,12 @@ class TestGroupCrud:
         await db.flush()
 
         resp = await fg_router.create_filter_group(
-            FilterGroupCreate(name="G1", project_id=p.id, filter_ids=[f1.id, f2.id]), db
+            FilterGroupCreate(name="G1", project_id=p.id, filter_ids=[f1.id, f2.id]), db, admin_user
         )
         assert resp.name == "G1"
         assert {m.id for m in resp.filters} == {f1.id, f2.id}
 
-    async def test_global_group_rejects_project_filter(self, db):
+    async def test_global_group_rejects_project_filter(self, db, admin_user):
         p = Project(name="GC2")
         db.add(p)
         await db.flush()
@@ -52,17 +52,17 @@ class TestGroupCrud:
         await db.flush()
         with pytest.raises(HTTPException) as ei:
             await fg_router.create_filter_group(
-                FilterGroupCreate(name="GG", project_id=None, filter_ids=[fp.id]), db
+                FilterGroupCreate(name="GG", project_id=None, filter_ids=[fp.id]), db, admin_user
             )
         assert ei.value.status_code == 422
 
-    async def test_empty_group_backfill_refused(self, db):
+    async def test_empty_group_backfill_refused(self, db, admin_user):
         grp = await fg_router.create_filter_group(
-            FilterGroupCreate(name="empty", project_id=None, filter_ids=[]), db
+            FilterGroupCreate(name="empty", project_id=None, filter_ids=[]), db, admin_user
         )
         with pytest.raises(HTTPException) as ei:
             await fg_router.backfill_filter_group(
-                grp.id, FilterGroupBackfillRequest(project_id=None), db
+                grp.id, FilterGroupBackfillRequest(project_id=None), db, admin_user
             )
         assert ei.value.status_code == 400
 

@@ -52,6 +52,7 @@ def dispatch_scheduled_crawls():
                     task = Task(
                         project_id=schedule.project_id,
                         task_type="crawl",
+                        created_by_user_id=schedule.created_by_user_id,
                         config_json=_json.dumps({
                             "urls": urls,
                             "depth_limit": schedule.depth_limit,
@@ -151,6 +152,7 @@ def dispatch_scheduled_telegram_scrapes():
                     task = Task(
                         project_id=schedule.project_id,
                         task_type="telegram",
+                        created_by_user_id=schedule.created_by_user_id,
                         config_json=_json.dumps({
                             "channel": schedule.channel,
                             "allowed_file_types": allowed_file_types,

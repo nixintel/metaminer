@@ -17,7 +17,11 @@ from sqlalchemy import select
 
 from app.database import get_db
 from app.models.task import Task
-from app.models.project import Project
+from app.models.user import User
+from app.access import (
+    not_found, require_project, require_task, restrict_to_visible,
+)
+from app.auth import current_user, policy
 from app.models.telegram_credentials import TelegramCredentials
 from app.models.scheduled_telegram_scrape import ScheduledTelegramScrape
 from app.schemas.task import TaskResponse
@@ -48,15 +52,15 @@ logger = logging.getLogger("metaminer.telegram_router")
 # Immediate scrape tasks
 # ---------------------------------------------------------------------------
 
-@router.post("/scrape", response_model=TaskResponse, status_code=202)
+@router.post("/scrape", response_model=TaskResponse, status_code=202,
+             dependencies=[policy("project:editor")])
 async def submit_telegram_scrape(
     body: TelegramScrapeSubmit,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """Queue an immediate Telegram channel scrape task."""
-    project = await db.get(Project, body.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await require_project(db, user, body.project_id, "editor")
 
     creds = await get_credentials(db)
     if not creds:
@@ -81,6 +85,7 @@ async def submit_telegram_scrape(
     task = Task(
         project_id=body.project_id,
         task_type="telegram",
+        created_by_user_id=user.id,
         config_json=json.dumps({
             "channel": body.channel,
             "allowed_file_types": body.allowed_file_types,
@@ -115,40 +120,49 @@ async def submit_telegram_scrape(
     return task
 
 
-@router.get("/scrape", response_model=list[TaskResponse])
+@router.get("/scrape", response_model=list[TaskResponse], dependencies=[policy("project:viewer")])
 async def list_telegram_scrapes(
     project_id: int | None = None,
     status: str | None = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """List telegram scrape tasks, optionally filtered by project and status."""
     q = select(Task).where(Task.task_type == "telegram").order_by(Task.created_at.desc())
     if project_id is not None:
+        await require_project(db, user, project_id, "viewer")
         q = q.where(Task.project_id == project_id)
+    else:
+        q = restrict_to_visible(q, Task.project_id, user)
     if status is not None:
         q = q.where(Task.status == status)
     result = await db.execute(q)
     return result.scalars().all()
 
 
-@router.get("/scrape/{task_id}", response_model=TaskResponse)
-async def get_telegram_scrape(task_id: int, db: AsyncSession = Depends(get_db)):
-    """Get a single telegram scrape task."""
-    task = await db.get(Task, task_id)
-    if not task or task.task_type != "telegram":
-        raise HTTPException(status_code=404, detail="Telegram task not found")
+async def _telegram_task(db: AsyncSession, user: User, task_id: int, minimum: str) -> Task:
+    task = await require_task(db, user, task_id, minimum)
+    if task.task_type != "telegram":
+        raise not_found("Telegram task")
     return task
 
 
-@router.delete("/scrape/{task_id}", status_code=204)
-async def cancel_telegram_scrape(task_id: int, db: AsyncSession = Depends(get_db)):
+@router.get("/scrape/{task_id}", response_model=TaskResponse, dependencies=[policy("project:viewer")])
+async def get_telegram_scrape(task_id: int, db: AsyncSession = Depends(get_db),
+                              user: User = Depends(current_user)):
+    """Get a single telegram scrape task."""
+    task = await _telegram_task(db, user, task_id, "viewer")
+    return task
+
+
+@router.delete("/scrape/{task_id}", status_code=204, dependencies=[policy("project:editor")])
+async def cancel_telegram_scrape(task_id: int, db: AsyncSession = Depends(get_db),
+                                 user: User = Depends(current_user)):
     """Cancel a running or pending telegram scrape task."""
     from app.workers.celery_app import celery_app
     from app.utils.cancel import async_set_cancel_flag
 
-    task = await db.get(Task, task_id)
-    if not task or task.task_type != "telegram":
-        raise HTTPException(status_code=404, detail="Telegram task not found")
+    task = await _telegram_task(db, user, task_id, "editor")
     if task.status in ("completed", "failed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"Task is already {task.status}")
 
@@ -166,7 +180,7 @@ async def cancel_telegram_scrape(task_id: int, db: AsyncSession = Depends(get_db
 # Status
 # ---------------------------------------------------------------------------
 
-@router.get("/status")
+@router.get("/status", dependencies=[policy("authenticated")])
 async def telegram_status(db: AsyncSession = Depends(get_db)):
     """Return whether credentials and session file are configured."""
     creds = await get_credentials(db)
@@ -181,7 +195,8 @@ async def telegram_status(db: AsyncSession = Depends(get_db)):
 # Credentials
 # ---------------------------------------------------------------------------
 
-@router.post("/credentials", response_model=TelegramCredentialsResponse, status_code=201)
+@router.post("/credentials", response_model=TelegramCredentialsResponse, status_code=201,
+             dependencies=[policy("admin")])
 async def upsert_credentials(
     body: TelegramCredentialsCreate,
     db: AsyncSession = Depends(get_db),
@@ -200,7 +215,7 @@ async def upsert_credentials(
     return cred
 
 
-@router.delete("/credentials", status_code=204)
+@router.delete("/credentials", status_code=204, dependencies=[policy("admin")])
 async def delete_credentials(db: AsyncSession = Depends(get_db)):
     """Remove stored Telegram API credentials from the database."""
     result = await db.execute(select(TelegramCredentials))
@@ -213,7 +228,7 @@ async def delete_credentials(db: AsyncSession = Depends(get_db)):
 # Auth (first-time session creation)
 # ---------------------------------------------------------------------------
 
-@router.post("/auth/start")
+@router.post("/auth/start", dependencies=[policy("admin")])
 async def auth_start(body: TelegramAuthStart, db: AsyncSession = Depends(get_db)):
     """
     Begin phone-number authentication. Sends a login code to the Telegram app.
@@ -237,7 +252,7 @@ async def auth_start(body: TelegramAuthStart, db: AsyncSession = Depends(get_db)
     return {"status": "code_sent", "message": "Check your Telegram app for the login code."}
 
 
-@router.post("/auth/verify")
+@router.post("/auth/verify", dependencies=[policy("admin")])
 async def auth_verify(body: TelegramAuthVerify, db: AsyncSession = Depends(get_db)):
     """
     Complete phone-number authentication using the code sent to the Telegram app.
@@ -267,17 +282,27 @@ async def auth_verify(body: TelegramAuthVerify, db: AsyncSession = Depends(get_d
 # Scheduled scrapes
 # ---------------------------------------------------------------------------
 
-@router.post("/scheduled", response_model=ScheduledTelegramScrapeResponse, status_code=201)
+async def _get_scheduled(db: AsyncSession, user: User, schedule_id: int,
+                         minimum: str) -> ScheduledTelegramScrape:
+    schedule = await db.get(ScheduledTelegramScrape, schedule_id)
+    if not schedule:
+        raise not_found("Scheduled scrape")
+    await require_project(db, user, schedule.project_id, minimum, what="Scheduled scrape")
+    return schedule
+
+
+@router.post("/scheduled", response_model=ScheduledTelegramScrapeResponse, status_code=201,
+             dependencies=[policy("project:editor")])
 async def create_scheduled_scrape(
     body: ScheduledTelegramScrapeCreate,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    project = await db.get(Project, body.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await require_project(db, user, body.project_id, "editor")
 
     schedule = ScheduledTelegramScrape(
         project_id=body.project_id,
+        created_by_user_id=user.id,
         channel=body.channel,
         frequency_seconds=body.frequency_seconds,
         allowed_file_types=json.dumps(body.allowed_file_types) if body.allowed_file_types else None,
@@ -295,35 +320,40 @@ async def create_scheduled_scrape(
     return ScheduledTelegramScrapeResponse.model_validate(schedule)
 
 
-@router.get("/scheduled", response_model=list[ScheduledTelegramScrapeResponse])
+@router.get("/scheduled", response_model=list[ScheduledTelegramScrapeResponse],
+            dependencies=[policy("project:viewer")])
 async def list_scheduled_scrapes(
     project_id: int | None = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     q = select(ScheduledTelegramScrape).order_by(ScheduledTelegramScrape.created_at.desc())
     if project_id is not None:
+        await require_project(db, user, project_id, "viewer")
         q = q.where(ScheduledTelegramScrape.project_id == project_id)
+    else:
+        q = restrict_to_visible(q, ScheduledTelegramScrape.project_id, user)
     result = await db.execute(q)
     return [ScheduledTelegramScrapeResponse.model_validate(s) for s in result.scalars().all()]
 
 
-@router.get("/scheduled/{schedule_id}", response_model=ScheduledTelegramScrapeResponse)
-async def get_scheduled_scrape(schedule_id: int, db: AsyncSession = Depends(get_db)):
-    schedule = await db.get(ScheduledTelegramScrape, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Scheduled scrape not found")
+@router.get("/scheduled/{schedule_id}", response_model=ScheduledTelegramScrapeResponse,
+            dependencies=[policy("project:viewer")])
+async def get_scheduled_scrape(schedule_id: int, db: AsyncSession = Depends(get_db),
+                               user: User = Depends(current_user)):
+    schedule = await _get_scheduled(db, user, schedule_id, "viewer")
     return ScheduledTelegramScrapeResponse.model_validate(schedule)
 
 
-@router.patch("/scheduled/{schedule_id}", response_model=ScheduledTelegramScrapeResponse)
+@router.patch("/scheduled/{schedule_id}", response_model=ScheduledTelegramScrapeResponse,
+              dependencies=[policy("project:editor")])
 async def update_scheduled_scrape(
     schedule_id: int,
     body: ScheduledTelegramScrapeUpdate,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    schedule = await db.get(ScheduledTelegramScrape, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Scheduled scrape not found")
+    schedule = await _get_scheduled(db, user, schedule_id, "editor")
 
     for field, value in body.model_dump(exclude_unset=True).items():
         if field == "allowed_file_types":
@@ -340,9 +370,8 @@ async def update_scheduled_scrape(
     return ScheduledTelegramScrapeResponse.model_validate(schedule)
 
 
-@router.delete("/scheduled/{schedule_id}", status_code=204)
-async def delete_scheduled_scrape(schedule_id: int, db: AsyncSession = Depends(get_db)):
-    schedule = await db.get(ScheduledTelegramScrape, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Scheduled scrape not found")
+@router.delete("/scheduled/{schedule_id}", status_code=204, dependencies=[policy("project:editor")])
+async def delete_scheduled_scrape(schedule_id: int, db: AsyncSession = Depends(get_db),
+                                  user: User = Depends(current_user)):
+    schedule = await _get_scheduled(db, user, schedule_id, "editor")
     await db.delete(schedule)

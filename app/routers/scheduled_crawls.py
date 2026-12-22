@@ -5,7 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.database import get_db
 from app.models.scheduled_crawl import ScheduledCrawl
-from app.models.project import Project
+from app.models.user import User
+from app.access import not_found, require_project, restrict_to_visible
+from app.auth import current_user, policy
 from app.schemas.scheduled_crawl import (
     ScheduledCrawlCreate,
     ScheduledCrawlUpdate,
@@ -15,17 +17,26 @@ from app.schemas.scheduled_crawl import (
 router = APIRouter(prefix="/scheduled-crawls", tags=["scheduled-crawls"])
 
 
-@router.post("", response_model=ScheduledCrawlResponse, status_code=201)
+async def _get_schedule(db: AsyncSession, user: User, schedule_id: int, minimum: str) -> ScheduledCrawl:
+    schedule = await db.get(ScheduledCrawl, schedule_id)
+    if not schedule:
+        raise not_found("Scheduled crawl")
+    await require_project(db, user, schedule.project_id, minimum, what="Scheduled crawl")
+    return schedule
+
+
+@router.post("", response_model=ScheduledCrawlResponse, status_code=201,
+             dependencies=[policy("project:editor")])
 async def create_scheduled_crawl(
     body: ScheduledCrawlCreate,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    project = await db.get(Project, body.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await require_project(db, user, body.project_id, "editor")
 
     schedule = ScheduledCrawl(
         project_id=body.project_id,
+        created_by_user_id=user.id,
         url=json.dumps(body.urls),
         frequency_seconds=body.frequency_seconds,
         depth_limit=body.depth_limit,
@@ -43,35 +54,37 @@ async def create_scheduled_crawl(
     return ScheduledCrawlResponse.model_validate(schedule)
 
 
-@router.get("", response_model=list[ScheduledCrawlResponse])
+@router.get("", response_model=list[ScheduledCrawlResponse], dependencies=[policy("project:viewer")])
 async def list_scheduled_crawls(
     project_id: int | None = None,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     q = select(ScheduledCrawl).order_by(ScheduledCrawl.created_at.desc())
     if project_id is not None:
+        await require_project(db, user, project_id, "viewer")
         q = q.where(ScheduledCrawl.project_id == project_id)
+    else:
+        q = restrict_to_visible(q, ScheduledCrawl.project_id, user)
     result = await db.execute(q)
     return [ScheduledCrawlResponse.model_validate(s) for s in result.scalars().all()]
 
 
-@router.get("/{schedule_id}", response_model=ScheduledCrawlResponse)
-async def get_scheduled_crawl(schedule_id: int, db: AsyncSession = Depends(get_db)):
-    schedule = await db.get(ScheduledCrawl, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Scheduled crawl not found")
+@router.get("/{schedule_id}", response_model=ScheduledCrawlResponse, dependencies=[policy("project:viewer")])
+async def get_scheduled_crawl(schedule_id: int, db: AsyncSession = Depends(get_db),
+                              user: User = Depends(current_user)):
+    schedule = await _get_schedule(db, user, schedule_id, "viewer")
     return ScheduledCrawlResponse.model_validate(schedule)
 
 
-@router.patch("/{schedule_id}", response_model=ScheduledCrawlResponse)
+@router.patch("/{schedule_id}", response_model=ScheduledCrawlResponse, dependencies=[policy("project:editor")])
 async def update_scheduled_crawl(
     schedule_id: int,
     body: ScheduledCrawlUpdate,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    schedule = await db.get(ScheduledCrawl, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Scheduled crawl not found")
+    schedule = await _get_schedule(db, user, schedule_id, "editor")
 
     for field, value in body.model_dump(exclude_unset=True).items():
         if field == "urls":
@@ -90,9 +103,8 @@ async def update_scheduled_crawl(
     return ScheduledCrawlResponse.model_validate(schedule)
 
 
-@router.delete("/{schedule_id}", status_code=204)
-async def delete_scheduled_crawl(schedule_id: int, db: AsyncSession = Depends(get_db)):
-    schedule = await db.get(ScheduledCrawl, schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=404, detail="Scheduled crawl not found")
+@router.delete("/{schedule_id}", status_code=204, dependencies=[policy("project:editor")])
+async def delete_scheduled_crawl(schedule_id: int, db: AsyncSession = Depends(get_db),
+                                 user: User = Depends(current_user)):
+    schedule = await _get_schedule(db, user, schedule_id, "editor")
     await db.delete(schedule)

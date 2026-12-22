@@ -1,26 +1,28 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.schemas.crawl import CrawlSubmit
 from app.schemas.task import TaskResponse
-from app.models.project import Project
 from app.models.task import Task
+from app.models.user import User
+from app.access import require_project
+from app.auth import current_user, policy
 import json
 
 router = APIRouter(prefix="/crawl", tags=["crawl"])
 
 
-@router.post("", response_model=TaskResponse, status_code=202)
-async def submit_crawl(body: CrawlSubmit, db: AsyncSession = Depends(get_db)):
+@router.post("", response_model=TaskResponse, status_code=202, dependencies=[policy("project:editor")])
+async def submit_crawl(body: CrawlSubmit, db: AsyncSession = Depends(get_db),
+                       user: User = Depends(current_user)):
     from app.workers.crawl_tasks import run_crawl_task
 
-    project = await db.get(Project, body.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await require_project(db, user, body.project_id, "editor")
 
     task = Task(
         project_id=body.project_id,
         task_type="crawl",
+        created_by_user_id=user.id,
         config_json=json.dumps({
             "urls": body.urls,
             "depth_limit": body.depth_limit,

@@ -6,8 +6,10 @@ from sqlalchemy import select, or_
 from app.database import get_db
 from app.models.filter_group import FilterGroup
 from app.models.filter_criteria import FilterCriteria
-from app.models.project import Project
 from app.models.task import Task
+from app.models.user import User
+from app.access import not_found, require_filter_scope, require_project, restrict_filters_to_visible
+from app.auth import current_user, policy
 from app.schemas.filter_group import (
     FilterGroupCreate,
     FilterGroupUpdate,
@@ -18,9 +20,12 @@ from app.schemas.filter_group import (
 router = APIRouter(prefix="/filter-groups", tags=["filter-groups"])
 
 
-async def _check_project(db: AsyncSession, project_id: int | None):
-    if project_id is not None and not await db.get(Project, project_id):
-        raise HTTPException(status_code=404, detail="Project not found")
+async def _get_group(db: AsyncSession, user: User, group_id: int, minimum: str) -> FilterGroup:
+    group = await _get_group_with_filters(db, group_id)
+    if not group:
+        raise not_found("Filter group")
+    await require_filter_scope(db, user, group.project_id, minimum, what="Filter group")
+    return group
 
 
 async def _resolve_members(db: AsyncSession, group_project_id: int | None,
@@ -64,9 +69,12 @@ async def _get_group_with_filters(db: AsyncSession, group_id: int) -> FilterGrou
     )).scalars().first()
 
 
-@router.post("", response_model=FilterGroupResponse, status_code=201)
-async def create_filter_group(body: FilterGroupCreate, db: AsyncSession = Depends(get_db)):
-    await _check_project(db, body.project_id)
+@router.post("", response_model=FilterGroupResponse, status_code=201,
+             dependencies=[policy("project:editor")])
+async def create_filter_group(body: FilterGroupCreate, db: AsyncSession = Depends(get_db),
+                              user: User = Depends(current_user)):
+    """Project groups need the editor role; global groups (no project) are admin-only."""
+    await require_filter_scope(db, user, body.project_id, "editor", what="Project")
     members = await _resolve_members(db, body.project_id, body.filter_ids)
     group = FilterGroup(name=body.name, project_id=body.project_id, is_active=body.is_active)
     group.filters = members
@@ -76,31 +84,33 @@ async def create_filter_group(body: FilterGroupCreate, db: AsyncSession = Depend
     return FilterGroupResponse.model_validate(group)
 
 
-@router.get("", response_model=list[FilterGroupResponse])
-async def list_filter_groups(project_id: int | None = None, db: AsyncSession = Depends(get_db)):
+@router.get("", response_model=list[FilterGroupResponse], dependencies=[policy("project:viewer")])
+async def list_filter_groups(project_id: int | None = None, db: AsyncSession = Depends(get_db),
+                             user: User = Depends(current_user)):
     q = select(FilterGroup).order_by(FilterGroup.created_at.desc())
     if project_id is not None:
+        await require_project(db, user, project_id, "viewer")
         # That project's groups PLUS globals.
         q = q.where(or_(FilterGroup.project_id == project_id, FilterGroup.project_id.is_(None)))
+    else:
+        q = restrict_filters_to_visible(q, FilterGroup.project_id, user)
     result = await db.execute(q)
     return [FilterGroupResponse.model_validate(g) for g in result.scalars().all()]
 
 
-@router.get("/{group_id}", response_model=FilterGroupResponse)
-async def get_filter_group(group_id: int, db: AsyncSession = Depends(get_db)):
-    group = await _get_group_with_filters(db, group_id)
-    if not group:
-        raise HTTPException(status_code=404, detail="Filter group not found")
+@router.get("/{group_id}", response_model=FilterGroupResponse, dependencies=[policy("project:viewer")])
+async def get_filter_group(group_id: int, db: AsyncSession = Depends(get_db),
+                           user: User = Depends(current_user)):
+    group = await _get_group(db, user, group_id, "viewer")
     return FilterGroupResponse.model_validate(group)
 
 
-@router.patch("/{group_id}", response_model=FilterGroupResponse)
+@router.patch("/{group_id}", response_model=FilterGroupResponse, dependencies=[policy("project:editor")])
 async def update_filter_group(
-    group_id: int, body: FilterGroupUpdate, db: AsyncSession = Depends(get_db)
+    group_id: int, body: FilterGroupUpdate, db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    group = await _get_group_with_filters(db, group_id)
-    if not group:
-        raise HTTPException(status_code=404, detail="Filter group not found")
+    group = await _get_group(db, user, group_id, "editor")
 
     data = body.model_dump(exclude_unset=True)
     if "name" in data:
@@ -116,25 +126,26 @@ async def update_filter_group(
     return FilterGroupResponse.model_validate(group)
 
 
-@router.delete("/{group_id}", status_code=204)
-async def delete_filter_group(group_id: int, db: AsyncSession = Depends(get_db)):
-    group = await db.get(FilterGroup, group_id)
-    if not group:
-        raise HTTPException(status_code=404, detail="Filter group not found")
+@router.delete("/{group_id}", status_code=204, dependencies=[policy("project:editor")])
+async def delete_filter_group(group_id: int, db: AsyncSession = Depends(get_db),
+                              user: User = Depends(current_user)):
+    group = await _get_group(db, user, group_id, "editor")
     await db.delete(group)
 
 
-@router.post("/{group_id}/backfill", status_code=202)
+@router.post("/{group_id}/backfill", status_code=202, dependencies=[policy("project:editor")])
 async def backfill_filter_group(
-    group_id: int, body: FilterGroupBackfillRequest, db: AsyncSession = Depends(get_db)
+    group_id: int, body: FilterGroupBackfillRequest, db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    """Apply this group's member filters to already-ingested metadata."""
+    """Apply this group's member filters to already-ingested metadata.
+
+    Needs read access to the group and the editor role on the project scanned.
+    A whole-database scan is admin-only.
+    """
     from app.workers.filter_tasks import run_filter_backfill
 
-    group = await _get_group_with_filters(db, group_id)
-    if not group:
-        raise HTTPException(status_code=404, detail="Filter group not found")
-    await _check_project(db, body.project_id)
+    group = await _get_group(db, user, group_id, "viewer")
 
     member_ids = [f.id for f in group.filters]
     if not member_ids:
@@ -142,9 +153,11 @@ async def backfill_filter_group(
         raise HTTPException(status_code=400, detail="Group has no member filters; nothing to backfill")
 
     scope_project = body.project_id if body.project_id is not None else group.project_id
+    await require_project(db, user, scope_project, "editor")
     task = Task(
         project_id=scope_project,
         task_type="filter_backfill",
+        created_by_user_id=user.id,
         config_json=json.dumps({"group_id": group_id, "filter_ids": member_ids,
                                 "scope_project_id": scope_project}),
     )

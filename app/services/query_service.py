@@ -161,7 +161,8 @@ async def delete_metadata_record(db: AsyncSession, metadata_id: int) -> bool:
     return True
 
 
-async def query_metadata(db: AsyncSession, params: dict) -> list[dict]:
+async def query_metadata(db: AsyncSession, params: dict, visible_projects=None) -> list[dict]:
+    """Search metadata. visible_projects: a project-id subquery to restrict to (None = all)."""
     q = (
         select(MetadataRecord, FileSubmission, Project)
         .join(FileSubmission, MetadataRecord.submission_id == FileSubmission.id)
@@ -169,6 +170,8 @@ async def query_metadata(db: AsyncSession, params: dict) -> list[dict]:
     )
 
     filters = []
+    if visible_projects is not None:
+        filters.append(FileSubmission.project_id.in_(visible_projects))
 
     if params.get("project_id"):
         filters.append(FileSubmission.project_id == params["project_id"])
@@ -307,13 +310,18 @@ def build_filter_clause(node: dict):
         return or_(*clauses) if node.get("operator") == "OR" else and_(*clauses)
 
 
-async def query_metadata_tree(db: AsyncSession, request: dict) -> list[dict]:
-    """Execute a metadata query from a POST filter tree body."""
+async def query_metadata_tree(db: AsyncSession, request: dict, visible_projects=None) -> list[dict]:
+    """Execute a metadata query from a POST filter tree body.
+
+    visible_projects: a project-id subquery to restrict to (None = all).
+    """
     stmt = (
         select(MetadataRecord, FileSubmission, Project)
         .join(FileSubmission, MetadataRecord.submission_id == FileSubmission.id)
         .join(Project, FileSubmission.project_id == Project.id)
     )
+    if visible_projects is not None:
+        stmt = stmt.where(FileSubmission.project_id.in_(visible_projects))
 
     clause = build_filter_clause(request)
     if clause is not None:

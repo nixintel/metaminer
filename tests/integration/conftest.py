@@ -55,3 +55,14 @@ async def db(test_engine):
     async with AsyncSession(test_engine, expire_on_commit=False) as session:
         yield session
         await session.rollback()
+
+
+@pytest.fixture
+async def admin_user(db):
+    """An active admin, for tests that call router functions directly."""
+    from app.models.user import User
+
+    user = User(email="admin@example.test", role="admin", is_active=True)
+    db.add(user)
+    await db.flush()
+    return user
