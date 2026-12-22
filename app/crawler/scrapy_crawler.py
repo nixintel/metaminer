@@ -19,6 +19,7 @@ class MetaminerSpider(CrawlSpider):
     custom_settings = {
         "DOWNLOADER_MIDDLEWARES": {
             "app.crawler.middlewares.ProxyFallbackMiddleware": 740,
+            "app.crawler.middlewares.ForceProxyMiddleware": 745,
             "scrapy.downloadermiddlewares.retry.RetryMiddleware": 550,
             "scrapy.downloadermiddlewares.httpproxy.HttpProxyMiddleware": 750,
             "app.crawler.middlewares.PartialDownloadMiddleware": 900,

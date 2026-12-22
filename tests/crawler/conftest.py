@@ -154,6 +154,7 @@ class Proxy:
 
     def __init__(self):
         self.requests: list[str] = []
+        self.on_request: Callable[[dict], None] | None = None  # sees raw request headers
         proxy = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -164,6 +165,8 @@ class Proxy:
 
             def do_GET(self):
                 proxy.requests.append(self.path)
+                if proxy.on_request:
+                    proxy.on_request(dict(self.headers))
                 target = urlsplit(self.path)
                 host = target.hostname or ""
                 if host.endswith(TEST_DOMAIN_SUFFIX):

@@ -1,6 +1,7 @@
 from pydantic_settings import BaseSettings
 from pydantic import Field, model_validator
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 
 # Preset user agents selectable via CRAWLER_USER_AGENT_PRESET.
@@ -161,12 +162,60 @@ class Settings(BaseSettings):
     CRAWLER_DOWNLOAD_FAIL_ON_DATALOSS: bool = False
 
     # --- Proxy ---
-    # Leave CRAWLER_PROXY blank to disable. Supports http/https/socks5.
+    # Off by default. Set CRAWLER_PROXY to send every crawler request (start URLs,
+    # links, redirects, retries, robots.txt) through an HTTP(S) proxy. The proxy
+    # also resolves target hostnames. SOCKS (e.g. socks5://) is not supported.
     # Examples: http://proxy.example.com:8080
-    #           socks5://user:pass@proxy.example.com:1080
+    #           http://user:pass@proxy.example.com:8080
     CRAWLER_PROXY: str = ""
-    CRAWLER_PROXY_USERNAME: str = ""  # optional, if not embedded in the URL
-    CRAWLER_PROXY_PASSWORD: str = ""  # optional, if not embedded in the URL
+    CRAWLER_PROXY_USERNAME: str = ""  # optional; overrides credentials in the URL
+    CRAWLER_PROXY_PASSWORD: str = ""  # optional; used with CRAWLER_PROXY_USERNAME
+    # When the proxy fails, retry the request directly (exposing this server's IP).
+    # Off by default: with a proxy configured, nothing is ever sent directly.
+    CRAWLER_PROXY_FALLBACK_DIRECT: bool = False
+
+    @model_validator(mode="after")
+    def validate_crawler_proxy(self):
+        self.crawler_proxy_url()  # raises ValueError on a bad CRAWLER_PROXY
+        return self
+
+    def crawler_proxy_url(self, redact: bool = False) -> str | None:
+        """The proxy URL Scrapy should use, with credentials percent-encoded.
+
+        Returns None when no proxy is configured. With redact=True the password
+        is replaced by '***' so the result is safe to log.
+        """
+        raw = self.CRAWLER_PROXY.strip()
+        if not raw:
+            return None
+        parts = urlsplit(raw)
+        scheme = parts.scheme.lower()
+        if scheme.startswith("socks"):
+            raise ValueError(
+                "CRAWLER_PROXY: SOCKS proxies are not supported by the crawler. "
+                "Use an http:// or https:// proxy."
+            )
+        try:
+            host, port = parts.hostname, parts.port
+        except ValueError as e:
+            raise ValueError(f"CRAWLER_PROXY has an invalid port: {e}") from None
+        if scheme not in ("http", "https") or not host:
+            raise ValueError(
+                "CRAWLER_PROXY must be an http:// or https:// URL with a host, "
+                "e.g. http://proxy.example.com:8080"
+            )
+        if self.CRAWLER_PROXY_USERNAME:
+            user, password = self.CRAWLER_PROXY_USERNAME, self.CRAWLER_PROXY_PASSWORD
+        else:
+            user = unquote(parts.username or "")
+            password = unquote(parts.password or "")
+        netloc = f"[{host}]" if ":" in host else host
+        if port:
+            netloc += f":{port}"
+        if user:
+            secret = "***" if redact else quote(password, safe="")
+            netloc = f"{quote(user, safe='')}:{secret}@{netloc}"
+        return urlunsplit((scheme, netloc, "", "", ""))
 
     # Follow <img src> in addition to <a href> to discover images embedded in pages.
     # Disabled by default — enabling it causes the crawler to request every image

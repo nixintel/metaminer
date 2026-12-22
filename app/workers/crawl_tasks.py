@@ -50,7 +50,6 @@ def _run_scrapy_in_process(
         from scrapy.crawler import CrawlerProcess
         from app.crawler.scrapy_crawler import MetaminerSpider
         from config import settings as cfg
-        from urllib.parse import urlparse, urlunparse
 
         # This is a fresh spawned process — Celery's worker_process_init logging setup
         # did not run here, so the spider's own logs would never reach the DB. Attach a
@@ -101,16 +100,16 @@ def _run_scrapy_in_process(
             "LOG_LEVEL": "INFO",
         }
 
-        if cfg.CRAWLER_PROXY:
-            proxy_url = cfg.CRAWLER_PROXY
-            if cfg.CRAWLER_PROXY_USERNAME and "://" in proxy_url:
-                p = urlparse(proxy_url)
-                proxy_url = urlunparse(p._replace(
-                    netloc=f"{cfg.CRAWLER_PROXY_USERNAME}:{cfg.CRAWLER_PROXY_PASSWORD}@{p.hostname}:{p.port}"
-                ))
+        # Applied to every request by ForceProxyMiddleware (see middlewares.py).
+        proxy_url = cfg.crawler_proxy_url()
+        if proxy_url:
             process_settings["HTTPPROXY_ENABLED"] = True
-            process_settings["HTTP_PROXY"] = proxy_url
-            process_settings["HTTPS_PROXY"] = proxy_url
+            process_settings["METAMINER_PROXY_URL"] = proxy_url
+            process_settings["METAMINER_PROXY_FALLBACK_DIRECT"] = cfg.CRAWLER_PROXY_FALLBACK_DIRECT
+            logging.getLogger("metaminer.crawl_tasks").info(
+                "Crawler proxy enabled | proxy=%s | fallback_direct=%s",
+                cfg.crawler_proxy_url(redact=True), cfg.CRAWLER_PROXY_FALLBACK_DIRECT,
+            )
 
         class _TrackingSpider(MetaminerSpider):
             def closed(self, reason):
