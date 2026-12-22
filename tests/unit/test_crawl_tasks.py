@@ -88,6 +88,8 @@ class TestRunScrapyInProcessJobdir:
         mock_cfg.CRAWLER_DOWNLOAD_FAIL_ON_DATALOSS = False
         mock_cfg.CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB = 10
         mock_cfg.CRAWLER_PROXY = None
+        mock_cfg.crawler_proxy_url.return_value = None
+        mock_cfg.CRAWLER_MAX_FILE_SIZE_MB = 100
         mock_cfg.CRAWLER_FOLLOW_IMAGE_TAGS = False
         mock_cfg.CRAWLER_ALLOW_CROSS_DOMAIN = False
 
@@ -147,6 +149,8 @@ class TestRunScrapyInProcessJobdir:
         mock_cfg = MagicMock()
         mock_cfg.CRAWLER_DEPTH_LIMIT = 2
         mock_cfg.CRAWLER_PROXY = None
+        mock_cfg.crawler_proxy_url.return_value = None
+        mock_cfg.CRAWLER_MAX_FILE_SIZE_MB = 100
         mock_cfg.CRAWLER_FOLLOW_IMAGE_TAGS = False
         mock_cfg.CRAWLER_ALLOW_CROSS_DOMAIN = False
 

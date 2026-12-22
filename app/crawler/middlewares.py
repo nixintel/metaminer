@@ -1,30 +1,74 @@
 """
-PartialDownloadMiddleware — truncates Scrapy responses after a configured byte limit.
+Downloader middlewares for the Metaminer spider.
 
-Only first N MB of each file response are downloaded. This is sufficient for exiftool
-to extract metadata from file headers (magic bytes, XMP, EXIF blocks, PDF header, etc.)
-and is significantly faster than downloading complete files.
+DownloadLimitsMiddleware enforces limits while the body is still arriving:
+  - METAMINER_MAX_FILE_BYTES: any response larger than this is stopped and
+    skipped (marked with OVERSIZED_META so the spider logs a skip, not a failure).
+  - Partial downloads (PARTIAL_DOWNLOAD_ENABLED / PARTIAL_DOWNLOAD_SIZE_MB): only
+    the first N MB of each file response are kept. This is sufficient for exiftool
+    to extract metadata from file headers (magic bytes, XMP, EXIF blocks, etc.)
+    and is significantly faster than downloading complete files.
 
-Set PARTIAL_DOWNLOAD_ENABLED=False in Scrapy settings to disable.
+ForceProxyMiddleware and ProxyFallbackMiddleware route requests through
+CRAWLER_PROXY.
 """
 import logging
 
-from scrapy.exceptions import NotConfigured
-from scrapy.http import Response
+from scrapy import signals
+from scrapy.exceptions import (
+    DownloadCancelledError,
+    IgnoreRequest,
+    NotConfigured,
+    StopDownload,
+)
 
 logger = logging.getLogger("metaminer.middlewares")
 
+MB = 1024 * 1024
 
-class PartialDownloadMiddleware:
-    def __init__(self, max_bytes: int, enabled: bool):
-        self.max_bytes = max_bytes
-        self.enabled = enabled
+# Request.meta key set when a response was stopped for exceeding the size limit.
+# Holds the size that triggered it (bytes received, or the declared Content-Length).
+OVERSIZED_META = "metaminer_oversized_bytes"
+_RECEIVED_META = "_metaminer_bytes_received"
+
+
+class DownloadLimitsMiddleware:
+    def __init__(self, max_file_bytes: int, partial_bytes: int, partial_enabled: bool):
+        self.max_file_bytes = max_file_bytes
+        self.max_bytes = partial_bytes
+        self.enabled = partial_enabled
 
     @classmethod
     def from_crawler(cls, crawler):
-        max_mb = crawler.settings.getfloat("PARTIAL_DOWNLOAD_SIZE_MB", 2.0)
-        enabled = crawler.settings.getbool("PARTIAL_DOWNLOAD_ENABLED", True)
-        return cls(max_bytes=int(max_mb * 1024 * 1024), enabled=enabled)
+        mw = cls(
+            max_file_bytes=crawler.settings.getint("METAMINER_MAX_FILE_BYTES", 0),
+            partial_bytes=int(crawler.settings.getfloat("PARTIAL_DOWNLOAD_SIZE_MB", 2.0) * MB),
+            partial_enabled=crawler.settings.getbool("PARTIAL_DOWNLOAD_ENABLED", True),
+        )
+        crawler.signals.connect(mw.headers_received, signal=signals.headers_received)
+        crawler.signals.connect(mw.bytes_received, signal=signals.bytes_received)
+        return mw
+
+    # --- signal handlers (run while the response is downloading) ----------
+
+    def headers_received(self, headers, body_length, request, **kwargs):
+        # Reset the counter: retried and redirected requests copy meta.
+        request.meta[_RECEIVED_META] = 0
+        request.meta.pop(OVERSIZED_META, None)
+        if self.max_file_bytes and body_length and body_length > self.max_file_bytes:
+            self._stop_oversized(request, body_length)
+
+    def bytes_received(self, data, request, **kwargs):
+        received = request.meta.get(_RECEIVED_META, 0) + len(data)
+        request.meta[_RECEIVED_META] = received
+        if self.max_file_bytes and received > self.max_file_bytes:
+            self._stop_oversized(request, received)
+
+    def _stop_oversized(self, request, size: int):
+        request.meta[OVERSIZED_META] = size
+        raise StopDownload(fail=True)
+
+    # --- after the response has arrived -----------------------------------
 
     def process_response(self, request, response):
         if not self.enabled:
@@ -109,8 +153,13 @@ class ProxyFallbackMiddleware:
             raise NotConfigured("direct fallback disabled")
         return cls()
 
+    # Not proxy failures: size limits, deliberate stops and filtered requests.
+    _NOT_PROXY_ERRORS = (StopDownload, DownloadCancelledError, IgnoreRequest)
+
     def process_exception(self, request, exception):
         if not request.meta.get("proxy") or request.meta.get(DIRECT_FALLBACK_META):
+            return None
+        if isinstance(exception, self._NOT_PROXY_ERRORS):
             return None
 
         logger.warning(

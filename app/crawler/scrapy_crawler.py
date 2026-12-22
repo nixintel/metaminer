@@ -7,10 +7,12 @@ Each downloaded file path is added to spider.downloaded_files for the caller to 
 from pathlib import Path
 from urllib.parse import urlparse
 import scrapy
+from scrapy.exceptions import StopDownload
 from scrapy.http import HtmlResponse
 from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
 from config import settings
+from app.crawler.middlewares import OVERSIZED_META
 
 
 class MetaminerSpider(CrawlSpider):
@@ -22,7 +24,7 @@ class MetaminerSpider(CrawlSpider):
             "app.crawler.middlewares.ForceProxyMiddleware": 745,
             "scrapy.downloadermiddlewares.retry.RetryMiddleware": 550,
             "scrapy.downloadermiddlewares.httpproxy.HttpProxyMiddleware": 750,
-            "app.crawler.middlewares.PartialDownloadMiddleware": 900,
+            "app.crawler.middlewares.DownloadLimitsMiddleware": 900,
         },
     }
 
@@ -189,6 +191,14 @@ class MetaminerSpider(CrawlSpider):
 
     def handle_error(self, failure):
         url = failure.request.url if failure.request else "<unknown>"
+        oversized = failure.request.meta.get(OVERSIZED_META) if failure.request else None
+        if oversized and failure.check(StopDownload):
+            # Stopped by DownloadLimitsMiddleware: a skip, not a failure.
+            self.logger.info(
+                "Skipped (oversized) | size>=%.1f MB | limit=%d MB | url=%s",
+                oversized / (1024 * 1024), settings.CRAWLER_MAX_FILE_SIZE_MB, url,
+            )
+            return None
         msg = repr(failure.value)
         self.logger.warning(
             "Request failed (retries exhausted) | url=%s | error=%s", url, msg
@@ -280,17 +290,7 @@ class MetaminerSpider(CrawlSpider):
                 )
             return
 
-        # Check file size limit
-        content_length = response.headers.get("Content-Length")
-        if content_length:
-            size_mb = int(content_length) / (1024 * 1024)
-            if size_mb > settings.CRAWLER_MAX_FILE_SIZE_MB:
-                self.logger.info(
-                    "Skipped (oversized) | size=%.1f MB | limit=%d MB | url=%s",
-                    size_mb, settings.CRAWLER_MAX_FILE_SIZE_MB, url,
-                )
-                return
-
+        # CRAWLER_MAX_FILE_SIZE_MB is enforced during download by DownloadLimitsMiddleware.
         self.logger.info("File candidate | ext=.%s | url=%s", ext, url)
 
         # Save to temp dir

@@ -97,6 +97,11 @@ def _run_scrapy_in_process(
             "DOWNLOAD_FAIL_ON_DATALOSS": cfg.CRAWLER_DOWNLOAD_FAIL_ON_DATALOSS,
             "PARTIAL_DOWNLOAD_ENABLED": not full_download,
             "PARTIAL_DOWNLOAD_SIZE_MB": cfg.CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB,
+            # Enforced during download by DownloadLimitsMiddleware, with or without
+            # Content-Length. Scrapy's own DOWNLOAD_MAXSIZE is disabled because its
+            # cancellations can't be told apart from real download failures.
+            "METAMINER_MAX_FILE_BYTES": cfg.CRAWLER_MAX_FILE_SIZE_MB * 1024 * 1024,
+            "DOWNLOAD_MAXSIZE": 0,
             "LOG_LEVEL": "INFO",
         }
 
