@@ -107,7 +107,7 @@ With a proxy set, the proxy resolves hostnames, so only addresses written in URL
 
 ## Crawl agents
 
-Crawls can run on remote crawl agents instead of the `worker-crawl` service. **Settings → Agents → Run crawls on** switches manual and scheduled crawls together. It applies to crawls started after the change and defaults to `celery`. The agent program itself comes in a later step; the central side is ready.
+Crawls can run on remote crawl agents instead of the `worker-crawl` service. **Settings → Agents → Run crawls on** switches manual and scheduled crawls together. It applies to crawls started after the change and defaults to `celery`.
 
 ```bash
 docker compose exec api python -m app.cli agent enrol --name agent-1   # prints a single-use token, once
@@ -117,6 +117,30 @@ docker compose exec api python -m app.cli agent revoke agent-1         # token s
 ```
 
 An agent swaps the enrolment token for its own token at `POST /agent/v1/register`. Agent tokens work only under `/agent/v1`, and user logins only under `/api/v1`. Each start URL becomes a job. An agent claims a job, renews its lease with heartbeats, and sends results in batches. A job whose agent stops responding goes back to the queue after 90 seconds, up to **Attempts per start URL** times. Only one job per site runs at a time. Results carry receipts, so a batch sent twice, or sent again after a job moves to another agent, is saved once. Cancelling a crawl stops queued jobs at once and running ones at their next heartbeat (every 20 seconds); results already received are kept.
+
+### Running an agent
+
+The agent is its own small image (`Dockerfile.agent`). It holds only the crawl and extraction code, has no database or server code, and runs as a non-root user. On the agent's server:
+
+```bash
+# .env.agent (git-ignored)
+METAMINER_API_URL=https://central.example        # the central API
+METAMINER_ENROLMENT_TOKEN=mme_...                # from `agent enrol`; first start only
+
+docker compose -f docker-compose.agent.yml up -d --build
+docker compose -f docker-compose.agent.yml run --rm agent python -m app.agent --check
+```
+
+On first start the agent registers and keeps its own token in the `agent-data` volume, so the enrolment token can then be removed from `.env.agent`. Crawl settings (delays, proxy, file types, internal targets) come from the central panel with each job. Only the agent's own settings are set here:
+
+| Variable | Default | |
+|---|---|---|
+| `METAMINER_CAPACITY` | 1 | Crawls at once (1-10). Each is a Scrapy process of 30-150 MB |
+| `METAMINER_SPOOL_MAX_MB` | 500 | Disk for results not yet sent. When full, the crawl pauses until they're sent |
+| `METAMINER_SHUTDOWN_GRACE_SECONDS` | 120 | On stop, how long running crawls get to finish before they're handed back |
+| `METAMINER_POLL_SECONDS` | 10 | How often an idle agent asks for work |
+
+The agent extracts metadata itself and sends only results, and retained files if a crawl keeps them. If the API can't be reached, results wait on disk and are sent once it's back; a crawl isn't reported finished until everything has arrived. On `docker compose down` the agent stops taking work, lets running crawls finish within the grace period, then hands the rest back (this doesn't use up an attempt). A job that moves to another agent starts again from the top; receipts stop repeats being saved twice.
 
 ## Extraction on its own
 
@@ -491,10 +515,12 @@ Dependencies are pinned with hashes. Edit the top-level files, then regenerate t
 |---|---|---|
 | `requirements.in` | `requirements.txt` | Docker image |
 | `requirements-dev.in` | `requirements-dev.txt` | Tests and CI |
+| `requirements-agent.in` | `requirements-agent.txt` | Crawl agent image (`Dockerfile.agent`) |
 
 ```bash
 uv pip compile requirements.in -o requirements.txt --universal --python-version 3.12 --generate-hashes
 uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.12 --generate-hashes
+uv pip compile requirements-agent.in -c requirements.txt -o requirements-agent.txt --universal --python-version 3.12 --generate-hashes
 ```
 
-Always regenerate both, in that order: the dev lock is constrained to the versions in `requirements.txt`. Add `--upgrade` to move everything to the latest allowed versions. CI fails if the lock files are out of date with the `.in` files.
+Always regenerate all three, in that order: the dev and agent locks are constrained to the versions in `requirements.txt`, so the agent runs exactly the Scrapy the tests use (a unit test checks this). Add `--upgrade` to move everything to the latest allowed versions. CI fails if the lock files are out of date with the `.in` files.

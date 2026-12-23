@@ -9,6 +9,8 @@ build/
 
 # Environment
 .env
+.env.*
+!.env.example
 
 # Data and logs (Docker volumes — don't commit)
 # Anchored to repo root so they don't also match frontend/templates/logs/ etc.

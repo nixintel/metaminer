@@ -29,8 +29,9 @@ jobs:
         run: |
           uv pip compile requirements.in -o requirements.txt --universal --python-version 3.12 --generate-hashes --quiet
           uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.12 --generate-hashes --quiet
+          uv pip compile requirements-agent.in -c requirements.txt -o requirements-agent.txt --universal --python-version 3.12 --generate-hashes --quiet
       - name: Fail if they changed
-        run: git diff --exit-code -- requirements.txt requirements-dev.txt
+        run: git diff --exit-code -- requirements.txt requirements-dev.txt requirements-agent.txt
 
   unit:
     name: Unit and local tests
@@ -100,3 +101,12 @@ jobs:
             python -m app.extraction README.md Dockerfile > /tmp/out.jsonl &&
             test "$(wc -l < /tmp/out.jsonl)" -eq 2 &&
             python -c "from app.extraction import ExtractionResult; [ExtractionResult.model_validate_json(l) for l in open(\"/tmp/out.jsonl\")]"'
+      - name: Build agent image
+        run: docker build -f Dockerfile.agent -t metaminer-agent:ci .
+      - name: Agent image has exiftool and no server code
+        run: |
+          docker run --rm --network none -e METAMINER_API_URL=https://central.invalid metaminer-agent:ci python -m app.agent --check
+          docker run --rm --network none metaminer-agent:ci python -c "
+          import importlib.util as u, app.agent.worker, app.crawler.runner, app.crawler.scrapy_crawler
+          missing = [m for m in ('sqlalchemy', 'fastapi', 'celery', 'boto3', 'config', 'app.services') if u.find_spec(m)]
+          assert not missing, missing"

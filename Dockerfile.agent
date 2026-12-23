@@ -1,0 +1,32 @@
+# The Metaminer crawl agent: crawls, extracts metadata locally, sends results to the
+# central API. Only the crawl and extraction code and their packages; no server code.
+#   docker build -f Dockerfile.agent -t metaminer-agent .
+FROM python:3.12-slim
+
+# exiftool, plus Archive::Zip so it reads inside Office files (see Dockerfile).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libimage-exiftool-perl \
+    libarchive-zip-perl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 10001 agent \
+    && useradd --system --uid 10001 --gid agent --home-dir /data --no-create-home agent \
+    && mkdir -p /data && chown agent:agent /data
+
+WORKDIR /app
+COPY requirements-agent.txt ./
+RUN pip install --no-cache-dir --require-hashes -r requirements-agent.txt
+
+COPY app/__init__.py app/__init__.py
+COPY app/agent app/agent
+COPY app/extraction app/extraction
+COPY app/crawler app/crawler
+# Server-side: saves crawl results to the database.
+RUN rm app/crawler/download_manager.py
+
+ENV PYTHONUNBUFFERED=1 \
+    METAMINER_STATE_DIR=/data
+USER agent
+VOLUME /data
+
+CMD ["python", "-m", "app.agent"]
