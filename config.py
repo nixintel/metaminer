@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from pydantic import Field, model_validator
@@ -96,7 +97,25 @@ class Settings(ExtractionSettings):
     # --- File Retention ---
     RETAIN_FILES: bool = False
     TEMP_FILE_TTL_HOURS: int = 1
+    # Where retained files are kept: "local" (RETAINED_FILES_DIR, for development)
+    # or "s3" (any S3-compatible store, for production).
+    RETAINED_STORAGE: Literal["local", "s3"] = "local"
     RETAINED_FILES_DIR: Path = Path("/app/data/retained_files")
+    S3_BUCKET: str = ""
+    S3_PREFIX: str = "retained/"          # key prefix inside the bucket
+    S3_ENDPOINT_URL: str = ""             # empty for AWS; set for MinIO, R2, etc.
+    S3_REGION: str = ""
+    # Leave both empty to use boto3's usual credential chain (env, profile, IAM role).
+    S3_ACCESS_KEY_ID: str = ""
+    S3_SECRET_ACCESS_KEY: str = ""
+
+    @model_validator(mode="after")
+    def validate_retained_storage(self):
+        if self.RETAINED_STORAGE == "s3" and not self.S3_BUCKET:
+            raise ValueError("RETAINED_STORAGE=s3 needs S3_BUCKET")
+        if bool(self.S3_ACCESS_KEY_ID) != bool(self.S3_SECRET_ACCESS_KEY):
+            raise ValueError("Set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither")
+        return self
 
     # --- Crawler (Scrapy) ---
     CRAWLER_DEPTH_LIMIT: int = 3

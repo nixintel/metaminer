@@ -74,6 +74,15 @@ Each project has one owner and any number of members:
 
 Any user can create projects; project names are unique per owner. Records in a project you can't see return `404`; actions your role doesn't allow return `403`.
 
+## Retained files
+
+Files submitted or crawled with `retain_files` are kept after extraction. `RETAINED_STORAGE` sets where:
+
+- `local` (default, for development): under `RETAINED_FILES_DIR/<project_id>/`.
+- `s3` (for production): in `S3_BUCKET` under `S3_PREFIX`, on AWS or any S3-compatible store (set `S3_ENDPOINT_URL` for MinIO, R2 and similar). Credentials come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` if set, otherwise from boto3's usual chain (environment, profile, IAM role).
+
+Switching storage doesn't move files kept before the switch.
+
 ## Extraction on its own
 
 `app/extraction` reads metadata from local files with exiftool and needs no database, Redis or network. It's what remote crawl agents will run:

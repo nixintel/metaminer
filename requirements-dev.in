@@ -4,3 +4,4 @@
 # Dev / testing
 pytest>=8.0.0
 pytest-asyncio>=0.23.0
+moto[s3]>=5.0.0       # in-memory S3 for storage tests

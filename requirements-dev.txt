@@ -481,6 +481,21 @@ blinker==1.9.0 \
     # via
     #   -c requirements.txt
     #   flask
+boto3==1.45.7 \
+    --hash=sha256:b9d0a13ee218f57a56d29d179af3d1f32b44ee60780cab62594648bb99a881eb \
+    --hash=sha256:dca529420c690925ab33b4ff2e1e73902800ffd2dc97a2306f9c00685d14b2cd
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+    #   moto
+botocore==1.45.7 \
+    --hash=sha256:792a8b1e0bb8b8468be4f75520410ab484f39d17a735eff4ea3a1c84388da3e6 \
+    --hash=sha256:dd1e5b2b43fa5025d6e6ad326cec4abe18b5513e34716a41ae540597afaf6d75
+    # via
+    #   -c requirements.txt
+    #   boto3
+    #   moto
+    #   s3transfer
 brotli==1.2.1 \
     --hash=sha256:0023348c448140a6ea71615eba331835c971d38ae8acf8a89b4e963b1f38f131 \
     --hash=sha256:00a50d063aae2e69c2eb28818ccf6dc3e51f2ea5b74e3c2082a47943ee23f399 \
@@ -1028,6 +1043,7 @@ cryptography==51.0.1 \
     --hash=sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd
     # via
     #   -c requirements.txt
+    #   moto
     #   pyopenssl
     #   scrapy
     #   service-identity
@@ -1514,6 +1530,8 @@ jmespath==1.1.0 \
     --hash=sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64
     # via
     #   -c requirements.txt
+    #   boto3
+    #   botocore
     #   itemloaders
     #   parsel
 kombu==5.7.0 \
@@ -1856,6 +1874,10 @@ markupsafe==3.0.4 \
     #   mako
     #   werkzeug
     #   wtforms
+moto==5.2.7 \
+    --hash=sha256:188e1a02cbc28a3d9ac51a41e924f911316e69c2a651cb7fd30791268d289cb9 \
+    --hash=sha256:f8bb0cb3812a5416cd40bd9587acf76ec6151ad40112900d21cae8a42d39bb69
+    # via -r requirements-dev.in
 multidict==7.3.0 \
     --hash=sha256:02a723c11d809340b2fb544db70a127d120c58ea6c075d20640442a0d7ce6481 \
     --hash=sha256:049bccc01a9879183d1b8fabf679e9424aa686d97538a43b1d4636525015d211 \
@@ -2198,6 +2220,10 @@ protego==0.7.0 \
     # via
     #   -c requirements.txt
     #   scrapy
+py-partiql-parser==0.6.3 \
+    --hash=sha256:09cecf916ce6e3da2c050f0cb6106166de42c33d34a078ec2eb19377ea70389a \
+    --hash=sha256:deb0769c3346179d2f590dcbde556f708cdb929059fb654bad75f4cf6e07f582
+    # via moto
 pyaes==1.6.1 \
     --hash=sha256:02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f
     # via
@@ -2507,6 +2533,7 @@ python-dateutil==2.9.0.post0 \
     --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
     # via
     #   -c requirements.txt
+    #   botocore
     #   celery
 python-dotenv==1.2.4 \
     --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc \
@@ -2599,6 +2626,8 @@ pyyaml==6.0.5 \
     --hash=sha256:ffdb7956c5bca882b520fa9c5a1e48393211028b32bd2220b10f26d001d7ae03
     # via
     #   -c requirements.txt
+    #   moto
+    #   responses
     #   uvicorn
 queuelib==1.10.0 \
     --hash=sha256:063c821c32859ae8bdce2cc9e74156645c074218a464f8262e29a3b8de839737 \
@@ -2617,7 +2646,9 @@ requests==2.34.2 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
     # via
     #   -c requirements.txt
+    #   moto
     #   requests-file
+    #   responses
     #   tldextract
 requests-file==3.0.1 \
     --hash=sha256:d0f5eb94353986d998f80ac63c7f146a307728be051d4d1cd390dbdb59c10fa2 \
@@ -2625,12 +2656,22 @@ requests-file==3.0.1 \
     # via
     #   -c requirements.txt
     #   tldextract
+responses==0.26.3 \
+    --hash=sha256:74474f799334ac4f37d93b6437ecc3bb1bb5c77a8d31780a338643be2dce0af8 \
+    --hash=sha256:b0c11ca8131b8b227b8d5108e6ed39772222bd5aab030ed430e8f99057c4c409
+    # via moto
 rsa==4.9.1 \
     --hash=sha256:68635866661c6836b8d39430f97a996acbd61bfa49406748ea243539fe239762 \
     --hash=sha256:e7bdbfdb5497da4c07dfd35530e1a902659db6ff241e39d9953cad06ebd0ae75
     # via
     #   -c requirements.txt
     #   telethon
+s3transfer==0.19.5 \
+    --hash=sha256:0b4f8516a5dda809eba31d0838da0222a267363f9d7666fb7f8e03aeed69790f \
+    --hash=sha256:7678443a7355e24cf8ccd23626211aa95080518465c5a89e8b2e74e3989e40bb
+    # via
+    #   -c requirements.txt
+    #   boto3
 scrapy==2.20.0 \
     --hash=sha256:27af677573787a15800332f1998b3e05c48eb06f0e02c1702542e71ccd327b1a \
     --hash=sha256:e425ff161422de4916206cef4381ac31a5df50c47fab39ad16d9c7551597dd47
@@ -2811,7 +2852,9 @@ urllib3==2.8.1 \
     --hash=sha256:e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95
     # via
     #   -c requirements.txt
+    #   botocore
     #   requests
+    #   responses
 uvicorn==0.58.0 \
     --hash=sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e \
     --hash=sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f
@@ -3126,12 +3169,17 @@ werkzeug==3.1.9 \
     # via
     #   -c requirements.txt
     #   flask
+    #   moto
 wtforms==3.3.2 \
     --hash=sha256:2fac992f39102d6268b06e05cdbdf37a7e9b9a4e103916d2dff1d09a080b531d \
     --hash=sha256:49bb51d10b7832d497e758736da4d56f7d129a015db24756f36f28992f175404
     # via
     #   -c requirements.txt
     #   flask-wtf
+xmltodict==1.1.1 \
+    --hash=sha256:3a039b00d42d599c1d558cfde30e53b803f3cb4328631b56cd2b154f86998445 \
+    --hash=sha256:6bf5d7f787c3faa3d6925421162bc403bc8bc8294a915cbf710b23f3b7beed96
+    # via moto
 yarl==1.25.1 \
     --hash=sha256:0136d640dfa9b0523853e411430a99f8a91eca85774c6420285a33b755bc6de3 \
     --hash=sha256:03dd38de09bc213e9a8b29761eec33ee1d5318dac0e49d8af36e4d27830e23a7 \
