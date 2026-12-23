@@ -1,18 +1,25 @@
+"""
+Saving extracted metadata.
+
+Extraction (app.extraction.extract_file) reads a file and needs no database.
+ingest_result() takes its ExtractionResult and does the rest: dedup within the
+project, retention, the submission and its records, and auto-tagging filters.
+process_single_file() runs both for a file on this machine.
+"""
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.extraction import ExtractionResult, extract_file
+from app.extraction.files import sha256_file
 from app.models.file_submission import FileSubmission
 from app.models.metadata_record import MetadataRecord
 from app.models.metadata_filter_match import MetadataFilterMatch
-from app.extraction.exiftool import extract_metadata, get_exiftool_version, ExiftoolError
-from app.extraction.pdf import is_pdf, extract_pdf_both_variants
 from app.services.storage import get_file_store
-from app.utils.helpers import sha256_file
-from config import settings
 
 logger = logging.getLogger("metaminer.metadata_service")
 
@@ -92,6 +99,116 @@ async def _is_duplicate(db: AsyncSession, project_id: int, file_hash: str) -> bo
     return result.scalar() is not None
 
 
+@dataclass(frozen=True)
+class SourceInfo:
+    """Where a file came from. Stored on its submission."""
+    submission_mode: str = "manual"   # 'manual' | 'bulk' | 'crawl' | 'telegram'
+    source_url: str | None = None
+    http_etag: str | None = None
+    http_last_modified: str | None = None
+    original_path: str | None = None
+
+
+def _skipped(project_id: int, file_name: str, submission_mode: str) -> dict:
+    return {
+        "submission_id": None,
+        "project_id": project_id,
+        "original_filename": file_name,
+        "submission_mode": submission_mode,
+        "records_created": 0,
+        "skipped_duplicate": True,
+    }
+
+
+async def ingest_result(
+    db: AsyncSession,
+    project_id: int,
+    result: ExtractionResult,
+    source: SourceInfo = SourceInfo(),
+    *,
+    task_id: int | None = None,
+    retain_from: str | Path | None = None,
+    active_filters=None,
+) -> dict:
+    """Save an ExtractionResult to a project, unless the project already has the file.
+
+    retain_from: a local copy of the file to keep in the retained-file store.
+    active_filters: a preloaded FilterSet; loaded here if not given.
+    Flushes but doesn't commit. Returns the same summary as process_single_file.
+    """
+    if await _is_duplicate(db, project_id, result.sha256):
+        logger.info(
+            "Skipped (duplicate in project) | file=%s | project_id=%d",
+            result.file_name, project_id,
+        )
+        return _skipped(project_id, result.file_name, source.submission_mode)
+
+    retained_path = None
+    if retain_from is not None:
+        retained_path = await asyncio.to_thread(
+            get_file_store().put, Path(retain_from), project_id, result.file_name
+        )
+        logger.info("File retained | file=%s | retained_path=%s", result.file_name, retained_path)
+
+    first = _extract_promoted(result.variants[0].metadata)
+    submission = FileSubmission(
+        project_id=project_id,
+        task_id=task_id,
+        original_filename=result.file_name,
+        original_path=source.original_path,
+        source_url=source.source_url,
+        http_etag=source.http_etag,
+        http_last_modified=source.http_last_modified,
+        file_hash_sha256=result.sha256,
+        file_size_bytes=result.file_size,
+        mime_type=first.get("mime_type"),
+        submission_mode=source.submission_mode,
+        retained=retained_path is not None,
+        retained_path=retained_path,
+    )
+    db.add(submission)
+    await db.flush()
+
+    logger.info(
+        "Submission created | submission_id=%d | file=%s | hash=%s...",
+        submission.id, result.file_name, result.sha256[:12],
+    )
+
+    # Auto-tagging filters. Callers in hot loops preload these once per task and pass them
+    # in; if not provided, load once here (one query for this file) as a safe fallback.
+    if active_filters is None:
+        from app.services.filter_service import load_active_filters
+        active_filters = await load_active_filters(db, project_id)
+
+    for v in result.variants:
+        rec = _make_record(submission.id, v.metadata, v.variant, result.exiftool_version)
+        _apply_filters(rec, v.metadata, source.source_url, active_filters)
+        db.add(rec)
+        promoted = _extract_promoted(v.metadata)
+        logger.info(
+            "Metadata record saved | submission_id=%d | variant=%s | file_type=%s | "
+            "mime_type=%s | pdf_version=%s | author=%s | title=%s",
+            submission.id, v.variant, promoted.get("file_type"), promoted.get("mime_type"),
+            promoted.get("pdf_version"), promoted.get("author"), promoted.get("title"),
+        )
+
+    await db.flush()
+
+    logger.info(
+        "Complete | submission_id=%d | file=%s | records_created=%d",
+        submission.id, result.file_name, len(result.variants),
+    )
+
+    return {
+        "submission_id": submission.id,
+        "project_id": project_id,
+        "original_filename": result.file_name,
+        "submission_mode": source.submission_mode,
+        "records_created": len(result.variants),
+        "skipped_duplicate": False,
+    }
+
+
 async def process_single_file(
     db: AsyncSession,
     project_id: int,
@@ -105,153 +222,41 @@ async def process_single_file(
     http_last_modified: str | None = None,
     active_filters=None,
 ) -> dict:
+    """Extract a local file and save it: extract_file() then ingest_result().
+
+    A file the project already has is skipped before exiftool runs.
+    """
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
 
-    file_hash = sha256_file(path)
-    file_size = path.stat().st_size
-
+    file_hash = await asyncio.to_thread(sha256_file, path)
     logger.info(
         "Processing file | file=%s | size=%d bytes | project_id=%d | mode=%s | source_url=%s",
-        path.name, file_size, project_id, submission_mode, source_url,
+        path.name, path.stat().st_size, project_id, submission_mode, source_url,
     )
 
-    # Dedup check within project
+    # Cheap early check, so duplicates never reach exiftool. ingest_result checks again.
     if await _is_duplicate(db, project_id, file_hash):
         logger.info(
             "Skipped (duplicate in project) | file=%s | project_id=%d",
             path.name, project_id,
         )
-        return {
-            "submission_id": None,
-            "project_id": project_id,
-            "original_filename": path.name,
-            "submission_mode": submission_mode,
-            "records_created": 0,
-            "skipped_duplicate": True,
-        }
+        return _skipped(project_id, path.name, submission_mode)
 
-    use_pdf_mode = pdf_mode if pdf_mode is not None else settings.PDF_MODE_ENABLED
-
-    retained_path = None
-    if retain_file_opt:
-        retained_path = await asyncio.to_thread(get_file_store().put, path, project_id, path.name)
-        logger.info("File retained | file=%s | retained_path=%s", path.name, retained_path)
-
-    submission = FileSubmission(
-        project_id=project_id,
+    result = await asyncio.to_thread(extract_file, path, pdf_mode, file_hash)
+    return await ingest_result(
+        db,
+        project_id,
+        result,
+        SourceInfo(
+            submission_mode=submission_mode,
+            source_url=source_url,
+            http_etag=http_etag,
+            http_last_modified=http_last_modified,
+            original_path=str(path),
+        ),
         task_id=task_id,
-        original_filename=path.name,
-        original_path=str(path),
-        source_url=source_url,
-        http_etag=http_etag,
-        http_last_modified=http_last_modified,
-        file_hash_sha256=file_hash,
-        file_size_bytes=file_size,
-        submission_mode=submission_mode,
-        retained=retain_file_opt,
-        retained_path=retained_path,
+        retain_from=path if retain_file_opt else None,
+        active_filters=active_filters,
     )
-    db.add(submission)
-    await db.flush()
-
-    logger.info(
-        "Submission created | submission_id=%d | file=%s | hash=%s...",
-        submission.id, path.name, file_hash[:12],
-    )
-
-    exif_version = await asyncio.to_thread(get_exiftool_version)
-    records_created = 0
-
-    # Auto-tagging filters. Callers in hot loops preload these once per task and pass them
-    # in; if not provided, load once here (one query for this file) as a safe fallback.
-    if active_filters is None:
-        from app.services.filter_service import load_active_filters
-        active_filters = await load_active_filters(db, project_id)
-
-    if use_pdf_mode and is_pdf(path):
-        logger.info(
-            "PDF detected | submission_id=%d | file=%s | extracting original + rollback variants",
-            submission.id, path.name,
-        )
-        original_meta, rollback_meta = await asyncio.to_thread(extract_pdf_both_variants, path)
-        promoted = _extract_promoted(original_meta)
-        submission.mime_type = promoted.get("mime_type")
-
-        rec = _make_record(submission.id, original_meta, "original", exif_version)
-        _apply_filters(rec, original_meta, source_url, active_filters)
-        db.add(rec)
-        records_created += 1
-        logger.info(
-            "Metadata record saved | submission_id=%d | variant=original | "
-            "file_type=%s | mime_type=%s | pdf_version=%s | author=%s | title=%s",
-            submission.id,
-            promoted.get("file_type"),
-            promoted.get("mime_type"),
-            promoted.get("pdf_version"),
-            promoted.get("author"),
-            promoted.get("title"),
-        )
-
-        if rollback_meta:
-            rec = _make_record(submission.id, rollback_meta, "rollback", exif_version)
-            _apply_filters(rec, rollback_meta, source_url, active_filters)
-            db.add(rec)
-            records_created += 1
-            logger.info(
-                "Metadata record saved | submission_id=%d | variant=rollback",
-                submission.id,
-            )
-        else:
-            logger.info(
-                "No rollback variant (no incremental update layers or structural issue) | "
-                "submission_id=%d | file=%s",
-                submission.id, path.name,
-            )
-    else:
-        logger.info(
-            "Running exiftool extraction | submission_id=%d | file=%s | pdf_mode_enabled=%s",
-            submission.id, path.name, use_pdf_mode,
-        )
-        try:
-            meta = await asyncio.to_thread(extract_metadata, path)
-        except ExiftoolError as e:
-            logger.error(
-                "exiftool extraction failed | submission_id=%d | file=%s | error=%s",
-                submission.id, path.name, e,
-            )
-            raise
-
-        promoted = _extract_promoted(meta)
-        submission.mime_type = promoted.get("mime_type")
-        rec = _make_record(submission.id, meta, None, exif_version)
-        _apply_filters(rec, meta, source_url, active_filters)
-        db.add(rec)
-        records_created += 1
-        logger.info(
-            "Metadata record saved | submission_id=%d | file_type=%s | "
-            "mime_type=%s | size=%s | author=%s | title=%s",
-            submission.id,
-            promoted.get("file_type"),
-            promoted.get("mime_type"),
-            promoted.get("file_size"),
-            promoted.get("author"),
-            promoted.get("title"),
-        )
-
-    await db.flush()
-
-    logger.info(
-        "Complete | submission_id=%d | file=%s | records_created=%d",
-        submission.id, path.name, records_created,
-    )
-
-    return {
-        "submission_id": submission.id,
-        "project_id": project_id,
-        "original_filename": path.name,
-        "submission_mode": submission_mode,
-        "records_created": records_created,
-        "skipped_duplicate": False,
-    }
