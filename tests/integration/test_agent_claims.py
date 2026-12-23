@@ -94,3 +94,23 @@ async def test_sweep_and_claim_together_requeue_an_expired_job_once(test_engine)
     async with AsyncSession(test_engine) as db:
         job = (await db.execute(select(CrawlJob))).scalar_one()
     assert job.status == "leased" and job.attempt == 2
+
+
+async def test_options_left_out_get_their_defaults(test_engine, monkeypatch):
+    """A crawl started with only some options gives agents a complete, valid set."""
+    from app.schemas.agent import JobOptions
+    from app.services.crawl_dispatch import dispatch_crawl
+    from config import settings
+    monkeypatch.setattr(settings, "CRAWL_BACKEND", "agent")
+    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+        project = Project(name="defaults")
+        db.add(project)
+        await db.flush()
+        task = await dispatch_crawl(db, project_id=project.id, created_by_user_id=None,
+                                    urls=["https://example.com/"], options={"depth_limit": 1})
+        await db.commit()
+        job = (await db.execute(select(CrawlJob).where(CrawlJob.task_id == task.id))).scalar_one()
+    opts = JobOptions(**job.options)
+    assert (opts.full_download, opts.retain_files, opts.deduplicate, opts.depth_limit) == \
+        (False, False, True, 1)
+    assert opts.robotstxt_obey is None   # still "use the setting"

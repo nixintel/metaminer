@@ -19,6 +19,9 @@ from config import settings
 
 OPTION_KEYS = ("depth_limit", "allowed_file_types", "full_download", "retain_files",
                "deduplicate", "robotstxt_obey", "crawl_images", "allow_cross_domain")
+# Options that are on or off; left out, they take these. The rest may be None
+# ("use the setting").
+OPTION_DEFAULTS = {"full_download": False, "retain_files": False, "deduplicate": True}
 
 
 def check_targets(urls: list[str]) -> None:
@@ -35,6 +38,9 @@ async def dispatch_crawl(db: AsyncSession, *, project_id: int, created_by_user_i
                          urls: list[str], options: dict, extra_config: dict | None = None) -> Task:
     """Create the crawl task and hand it to the backend. Flushes; the caller commits."""
     options = {k: options.get(k) for k in OPTION_KEYS}
+    for key, default in OPTION_DEFAULTS.items():
+        if options[key] is None:
+            options[key] = default
     backend = settings.CRAWL_BACKEND
     task = Task(
         project_id=project_id,
