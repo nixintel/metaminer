@@ -280,7 +280,9 @@ class Settings(ExtractionSettings):
     FRONTEND_PORT: int = 5000
     API_BASE_URL: str = "http://api:8000"
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "forbid"}
+    # One .env serves every service, so skip keys that belong to others
+    # (SECRET_KEY, GUI_*, SESSION_COOKIE_SECURE are the GUI's).
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 settings = Settings()
