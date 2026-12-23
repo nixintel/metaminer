@@ -4,13 +4,10 @@ Unit tests for crawl task resume changes.
 Covers:
   - Celery app-level acks_late / reject_on_worker_lost config
   - run_crawl_task decorator attributes (acks_late, max_retries)
-  - _run_scrapy_in_process: JOBDIR included when jobdir is provided, absent when None
-
-These tests mock Scrapy entirely so no Scrapy installation is required.
+  - the Scrapy settings a crawl runs with, and _run_scrapy_in_process handing them on
 """
 import queue
 import pytest
-from unittest.mock import MagicMock, patch
 
 from app.workers.crawl_tasks import _run_scrapy_in_process, run_crawl_task
 from app.workers.celery_app import celery_app
@@ -34,141 +31,78 @@ class TestCrawlTaskDecorator:
         assert run_crawl_task.max_retries == 3
 
 
-class TestRunScrapyInProcessJobdir:
-    """
-    Verify that JOBDIR is correctly included in or excluded from the Scrapy
-    process settings dict depending on whether jobdir is provided.
+class TestScrapySettings:
+    """The Scrapy settings a crawl runs with (app/crawler/runner.py), from panel values."""
 
-    CrawlerProcess is mocked so we can capture the settings argument without
-    starting a real crawl.
-    """
+    @staticmethod
+    def values(**over):
+        from app.services.runtime_settings import crawl_values
+        from config import Settings
+        return {**crawl_values(Settings(CRAWLER_DEPTH_LIMIT=2)), **over}
 
-    def _invoke(self, tmp_path, jobdir=None):
-        """
-        Call _run_scrapy_in_process with all Scrapy dependencies mocked.
-        Returns the settings dict that was passed to CrawlerProcess.
-        """
-        captured = {}
-        result_q = queue.SimpleQueue()
+    def test_jobdir_present_when_provided(self, tmp_path):
+        from app.crawler.runner import scrapy_settings
+        assert scrapy_settings(self.values(), jobdir=str(tmp_path))["JOBDIR"] == str(tmp_path)
 
-        class FakeSpider:
-            """Minimal subclass-able stand-in for MetaminerSpider."""
-            name = "fake"
-            def closed(self, reason): pass
+    def test_jobdir_absent_when_none(self):
+        from app.crawler.runner import scrapy_settings
+        assert "JOBDIR" not in scrapy_settings(self.values())
 
-        class CapturingCrawlerProcess:
-            def __init__(self, settings):
-                captured["settings"] = dict(settings)
-            def crawl(self, *args, **kwargs): pass
-            def start(self): pass
+    def test_depth_limit_falls_back_to_the_setting(self):
+        from app.crawler.runner import scrapy_settings
+        assert scrapy_settings(self.values())["DEPTH_LIMIT"] == 2
 
-        mock_scrapy_crawler = MagicMock()
-        mock_scrapy_crawler.CrawlerProcess = CapturingCrawlerProcess
+    def test_depth_limit_of_the_crawl_wins(self):
+        from app.crawler.runner import scrapy_settings
+        assert scrapy_settings(self.values(), depth_limit=5)["DEPTH_LIMIT"] == 5
 
-        mock_spider_module = MagicMock()
-        mock_spider_module.MetaminerSpider = FakeSpider
+    def test_guard_and_limits_are_set(self):
+        from app.crawler.runner import scrapy_settings
+        s = scrapy_settings(self.values(CRAWLER_MAX_FILE_SIZE_MB=7,
+                                        CRAWLER_ALLOWED_INTERNAL_TARGETS=["10.0.0.0/8"]))
+        assert s["TWISTED_DNS_RESOLVER"] == "app.crawler.guard_resolver.GuardResolver"
+        assert s["METAMINER_ALLOWED_INTERNAL_TARGETS"] == ["10.0.0.0/8"]
+        assert s["METAMINER_MAX_FILE_BYTES"] == 7 * 1024 * 1024
+        assert "METAMINER_PROXY_URL" not in s
 
-        mock_cfg = MagicMock()
-        mock_cfg.CRAWLER_DEPTH_LIMIT = 2
-        mock_cfg.CRAWLER_DOWNLOAD_TIMEOUT = 30
-        mock_cfg.CRAWLER_DOWNLOAD_DELAY = 0
-        mock_cfg.CRAWLER_AUTOTHROTTLE_ENABLED = True
-        mock_cfg.CRAWLER_AUTOTHROTTLE_MAX_DELAY = 10.0
-        mock_cfg.CRAWLER_CONCURRENT_REQUESTS = 4
-        mock_cfg.CRAWLER_CONCURRENT_REQUESTS_PER_DOMAIN = 2
-        mock_cfg.CRAWLER_ROBOTSTXT_OBEY = True
-        mock_cfg.CRAWLER_USER_AGENT = "TestAgent/1.0"
-        mock_cfg.CRAWLER_RETRY_ENABLED = True
-        mock_cfg.CRAWLER_RETRY_TIMES = 3
-        mock_cfg.CRAWLER_RETRY_HTTP_CODES = [500, 502, 503]
-        mock_cfg.CRAWLER_RETRY_PRIORITY_ADJUST = -1
-        mock_cfg.CRAWLER_RETRY_ON_TIMEOUT = True
-        mock_cfg.CRAWLER_HTTPERROR_ALLOW_ALL = False
-        mock_cfg.CRAWLER_HANDLE_HTTPSTATUS_LIST = []
-        mock_cfg.CRAWLER_DOWNLOAD_FAIL_ON_DATALOSS = False
-        mock_cfg.CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB = 10
-        mock_cfg.CRAWLER_PROXY = None
-        mock_cfg.crawler_proxy_url.return_value = None
-        mock_cfg.CRAWLER_MAX_FILE_SIZE_MB = 100
-        mock_cfg.CRAWLER_FOLLOW_IMAGE_TAGS = False
-        mock_cfg.CRAWLER_ALLOW_CROSS_DOMAIN = False
+    def test_proxy_is_built_from_the_values(self):
+        from app.crawler.runner import scrapy_settings
+        s = scrapy_settings(self.values(CRAWLER_PROXY="http://proxy:3128",
+                                        CRAWLER_PROXY_USERNAME="u", CRAWLER_PROXY_PASSWORD="p w"))
+        assert s["METAMINER_PROXY_URL"] == "http://u:p%20w@proxy:3128"
+        assert s["HTTPPROXY_ENABLED"] is True
 
-        with (
-            patch.dict("sys.modules", {
-                "scrapy": MagicMock(),
-                "scrapy.crawler": mock_scrapy_crawler,
-                "app.crawler.scrapy_crawler": mock_spider_module,
-            }),
-            patch("config.settings", mock_cfg),
-        ):
-            _run_scrapy_in_process(
-                start_url="https://example.com",
-                allowed_file_types=None,
-                depth_limit=None,
-                full_download=False,
-                output_dir=str(tmp_path),
-                result_queue=result_q,
-                jobdir=jobdir,
-            )
+    def test_crawl_keys_are_panel_settings(self):
+        from app.crawler.runner import CRAWL_KEYS
+        from app.services.runtime_settings import BY_KEY
+        from app.services.agent_service import job_settings
+        assert set(CRAWL_KEYS) <= BY_KEY.keys()
+        assert set(CRAWL_KEYS) <= job_settings().keys()   # agents get every one
 
-        return captured.get("settings", {})
 
-    def test_jobdir_present_in_scrapy_settings_when_provided(self, tmp_path):
-        jobdir = str(tmp_path / "jobdir")
-        settings = self._invoke(tmp_path, jobdir=jobdir)
-        assert settings.get("JOBDIR") == jobdir
+class TestRunScrapyInProcess:
+    def test_passes_the_panel_values_to_the_runner(self, tmp_path, monkeypatch):
+        import app.crawler.runner as runner
+        from app.services import runtime_settings
+        from config import settings
+        # The child applies the overrides to the settings object: put them back after.
+        monkeypatch.setattr(runtime_settings, "_overrides", {})
+        for key in runtime_settings.BY_KEY:
+            monkeypatch.setattr(settings, key, getattr(settings, key))
+        calls = []
+        monkeypatch.setattr(runner, "run_crawl", lambda *a, **k: calls.append((a, k)))
+        _run_scrapy_in_process("https://example.com", None, 4, False, str(tmp_path),
+                               queue.SimpleQueue(), settings_overrides={"CRAWLER_DEPTH_LIMIT": 9})
+        (url, values, _q), kwargs = calls[0]
+        assert url == "https://example.com" and values["CRAWLER_DEPTH_LIMIT"] == 9
+        assert kwargs["depth_limit"] == 4 and kwargs["output_dir"] == str(tmp_path)
 
-    def test_jobdir_absent_from_scrapy_settings_when_none(self, tmp_path):
-        settings = self._invoke(tmp_path, jobdir=None)
-        assert "JOBDIR" not in settings
+    def test_errors_are_sent_back(self, tmp_path, monkeypatch):
+        import app.crawler.runner as runner
 
-    def test_depth_limit_falls_back_to_config_when_not_specified(self, tmp_path):
-        settings = self._invoke(tmp_path, jobdir=None)
-        # depth_limit=None → should use cfg.CRAWLER_DEPTH_LIMIT (2 from mock)
-        assert settings["DEPTH_LIMIT"] == 2
-
-    def test_depth_limit_overrides_config_when_specified(self, tmp_path):
-        # Need to call _run_scrapy_in_process with depth_limit explicitly
-        captured = {}
-        result_q = queue.SimpleQueue()
-
-        class FakeSpider:
-            name = "fake"
-            def closed(self, reason): pass
-
-        class CapturingCrawlerProcess:
-            def __init__(self, settings):
-                captured["settings"] = dict(settings)
-            def crawl(self, *args, **kwargs): pass
-            def start(self): pass
-
-        mock_scrapy_crawler = MagicMock()
-        mock_scrapy_crawler.CrawlerProcess = CapturingCrawlerProcess
-        mock_spider_module = MagicMock()
-        mock_spider_module.MetaminerSpider = FakeSpider
-        mock_cfg = MagicMock()
-        mock_cfg.CRAWLER_DEPTH_LIMIT = 2
-        mock_cfg.CRAWLER_PROXY = None
-        mock_cfg.crawler_proxy_url.return_value = None
-        mock_cfg.CRAWLER_MAX_FILE_SIZE_MB = 100
-        mock_cfg.CRAWLER_FOLLOW_IMAGE_TAGS = False
-        mock_cfg.CRAWLER_ALLOW_CROSS_DOMAIN = False
-
-        with (
-            patch.dict("sys.modules", {
-                "scrapy": MagicMock(),
-                "scrapy.crawler": mock_scrapy_crawler,
-                "app.crawler.scrapy_crawler": mock_spider_module,
-            }),
-            patch("config.settings", mock_cfg),
-        ):
-            _run_scrapy_in_process(
-                start_url="https://example.com",
-                allowed_file_types=None,
-                depth_limit=5,
-                full_download=False,
-                output_dir=str(tmp_path),
-                result_queue=result_q,
-            )
-
-        assert captured["settings"]["DEPTH_LIMIT"] == 5
+        def boom(*a, **k):
+            raise RuntimeError("no reactor")
+        monkeypatch.setattr(runner, "run_crawl", boom)
+        q = queue.SimpleQueue()
+        _run_scrapy_in_process("https://example.com", None, None, False, str(tmp_path), q)
+        assert q.get_nowait() == {"error": "no reactor"}

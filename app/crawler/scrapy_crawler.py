@@ -3,6 +3,7 @@ MetaminerSpider — crawls a URL, discovers links, downloads target file types,
 and saves them to a temp directory for metadata extraction.
 
 Each downloaded file path is added to spider.downloaded_files for the caller to process.
+Config-free: app/crawler/runner.py passes everything in, so crawl agents run it too.
 """
 from pathlib import Path
 from urllib.parse import urlparse
@@ -11,7 +12,6 @@ from scrapy.exceptions import StopDownload
 from scrapy.http import HtmlResponse
 from scrapy.linkextractors import LinkExtractor
 from scrapy.spiders import CrawlSpider, Rule
-from config import settings
 from app.crawler.middlewares import OVERSIZED_META
 
 
@@ -55,9 +55,11 @@ class MetaminerSpider(CrawlSpider):
 
         self.target_extensions = set(
             e.lower().lstrip(".")
-            for e in (allowed_file_types or settings.CRAWLER_ALLOWED_FILE_TYPES)
+            for e in (allowed_file_types or ())
         )
-        self.output_dir = output_dir or settings.TEMP_DIR
+        if output_dir is None:
+            raise ValueError("output_dir is required")
+        self.output_dir = Path(output_dir)
         self.downloaded_files: list[str] = []
         self.source_urls: dict[str, str] = {}       # local_path -> source_url
         self.response_headers: dict[str, dict] = {} # local_path -> {etag, last_modified}
@@ -196,8 +198,9 @@ class MetaminerSpider(CrawlSpider):
         if oversized and failure.check(StopDownload):
             # Stopped by DownloadLimitsMiddleware: a skip, not a failure.
             self.logger.info(
-                "Skipped (oversized) | size>=%.1f MB | limit=%d MB | url=%s",
-                oversized / (1024 * 1024), settings.CRAWLER_MAX_FILE_SIZE_MB, url,
+                "Skipped (oversized) | size>=%.1f MB | limit=%.0f MB | url=%s",
+                oversized / (1024 * 1024),
+                self.crawler.settings.getint("METAMINER_MAX_FILE_BYTES") / (1024 * 1024), url,
             )
             return None
         msg = repr(failure.value)

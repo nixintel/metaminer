@@ -53,8 +53,6 @@ def _run_scrapy_in_process(
     from the environment, which can't see the panel (and never holds the proxy).
     """
     try:
-        from scrapy.crawler import CrawlerProcess
-        from app.crawler.scrapy_crawler import MetaminerSpider
         from config import settings as cfg
         if settings_overrides:
             from app.services.runtime_settings import apply
@@ -85,68 +83,19 @@ def _run_scrapy_in_process(
             except Exception:
                 pass
 
-        process_settings = {
-            **( {"JOBDIR": jobdir} if jobdir else {} ),
-            "DEPTH_LIMIT": depth_limit if depth_limit is not None else cfg.CRAWLER_DEPTH_LIMIT,
-            "DOWNLOAD_TIMEOUT": cfg.CRAWLER_DOWNLOAD_TIMEOUT,
-            "DOWNLOAD_DELAY": cfg.CRAWLER_DOWNLOAD_DELAY,
-            "AUTOTHROTTLE_ENABLED": cfg.CRAWLER_AUTOTHROTTLE_ENABLED,
-            "AUTOTHROTTLE_MAX_DELAY": cfg.CRAWLER_AUTOTHROTTLE_MAX_DELAY,
-            "CONCURRENT_REQUESTS": cfg.CRAWLER_CONCURRENT_REQUESTS,
-            "CONCURRENT_REQUESTS_PER_DOMAIN": cfg.CRAWLER_CONCURRENT_REQUESTS_PER_DOMAIN,
-            "ROBOTSTXT_OBEY": robotstxt_obey if robotstxt_obey is not None else cfg.CRAWLER_ROBOTSTXT_OBEY,
-            "USER_AGENT": cfg.CRAWLER_USER_AGENT,
-            "RETRY_ENABLED": cfg.CRAWLER_RETRY_ENABLED,
-            "RETRY_TIMES": cfg.CRAWLER_RETRY_TIMES,
-            "RETRY_HTTP_CODES": cfg.CRAWLER_RETRY_HTTP_CODES,
-            "RETRY_PRIORITY_ADJUST": cfg.CRAWLER_RETRY_PRIORITY_ADJUST,
-            "RETRY_ON_TIMEOUT": cfg.CRAWLER_RETRY_ON_TIMEOUT,
-            "HTTPERROR_ALLOW_ALL": cfg.CRAWLER_HTTPERROR_ALLOW_ALL,
-            "HANDLE_HTTPSTATUS_LIST": cfg.CRAWLER_HANDLE_HTTPSTATUS_LIST,
-            "DOWNLOAD_FAIL_ON_DATALOSS": cfg.CRAWLER_DOWNLOAD_FAIL_ON_DATALOSS,
-            "PARTIAL_DOWNLOAD_ENABLED": not full_download,
-            "PARTIAL_DOWNLOAD_SIZE_MB": cfg.CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB,
-            # Enforced during download by DownloadLimitsMiddleware, with or without
-            # Content-Length. Scrapy's own DOWNLOAD_MAXSIZE is disabled because its
-            # cancellations can't be told apart from real download failures.
-            "METAMINER_MAX_FILE_BYTES": cfg.CRAWLER_MAX_FILE_SIZE_MB * 1024 * 1024,
-            "DOWNLOAD_MAXSIZE": 0,
-            "METAMINER_FULL_FETCH_TYPES": cfg.CRAWLER_FULL_FETCH_TYPES,
-            # No internal addresses unless allowed (app/crawler/guard_resolver.py).
-            "TWISTED_DNS_RESOLVER": "app.crawler.guard_resolver.GuardResolver",
-            "METAMINER_ALLOWED_INTERNAL_TARGETS": cfg.CRAWLER_ALLOWED_INTERNAL_TARGETS,
-            "LOG_LEVEL": "INFO",
-        }
-
-        # Applied to every request by ForceProxyMiddleware (see middlewares.py).
-        proxy_url = cfg.crawler_proxy_url()
-        if proxy_url:
-            process_settings["HTTPPROXY_ENABLED"] = True
-            process_settings["METAMINER_PROXY_URL"] = proxy_url
-            process_settings["METAMINER_PROXY_FALLBACK_DIRECT"] = cfg.CRAWLER_PROXY_FALLBACK_DIRECT
-            logging.getLogger("metaminer.crawl_tasks").info(
-                "Crawler proxy enabled | proxy=%s | fallback_direct=%s",
-                cfg.crawler_proxy_url(redact=True), cfg.CRAWLER_PROXY_FALLBACK_DIRECT,
-            )
-
-        class _TrackingSpider(MetaminerSpider):
-            def closed(self, reason):
-                super().closed(reason)
-
-        process = CrawlerProcess(settings=process_settings)
-        follow_images = crawl_images if crawl_images is not None else cfg.CRAWLER_FOLLOW_IMAGE_TAGS
-        cross_domain = allow_cross_domain if allow_cross_domain is not None else cfg.CRAWLER_ALLOW_CROSS_DOMAIN
-        process.crawl(
-            _TrackingSpider,
-            start_url=start_url,
+        from app.crawler.runner import run_crawl
+        from app.services.runtime_settings import crawl_values
+        run_crawl(
+            start_url, crawl_values(cfg), result_queue,
+            output_dir=output_dir,
             allowed_file_types=allowed_file_types,
+            depth_limit=depth_limit,
             full_download=full_download,
-            output_dir=Path(output_dir),
-            crawl_images=follow_images,
-            allow_cross_domain=cross_domain,
-            result_queue=result_queue,
+            robotstxt_obey=robotstxt_obey,
+            crawl_images=crawl_images,
+            allow_cross_domain=allow_cross_domain,
+            jobdir=jobdir,
         )
-        process.start()
     except Exception as e:
         result_queue.put({"error": str(e)})
 

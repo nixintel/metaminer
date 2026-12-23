@@ -154,6 +154,7 @@ def test_crawler_process_uses_the_guards():
     from app.crawler.scrapy_crawler import MetaminerSpider
     mws = MetaminerSpider.custom_settings["DOWNLOADER_MIDDLEWARES"]
     assert "app.crawler.guard_resolver.TargetGuardMiddleware" in mws
-    import app.workers.crawl_tasks as crawl_tasks
-    source = Path(crawl_tasks.__file__).read_text(encoding="utf-8")
-    assert '"TWISTED_DNS_RESOLVER": "app.crawler.guard_resolver.GuardResolver"' in source
+    from app.crawler.runner import scrapy_settings
+    from app.services.runtime_settings import crawl_values
+    assert scrapy_settings(crawl_values())["TWISTED_DNS_RESOLVER"] == \
+        "app.crawler.guard_resolver.GuardResolver"

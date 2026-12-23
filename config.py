@@ -1,6 +1,5 @@
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import PydanticBaseSettingsSource
@@ -217,42 +216,10 @@ class Settings(ExtractionSettings):
         return self
 
     def crawler_proxy_url(self, redact: bool = False) -> str | None:
-        """The proxy URL Scrapy should use, with credentials percent-encoded.
-
-        Returns None when no proxy is configured. With redact=True the password
-        is replaced by '***' so the result is safe to log.
-        """
-        raw = self.CRAWLER_PROXY.strip()
-        if not raw:
-            return None
-        parts = urlsplit(raw)
-        scheme = parts.scheme.lower()
-        if scheme.startswith("socks"):
-            raise ValueError(
-                "CRAWLER_PROXY: SOCKS proxies are not supported by the crawler. "
-                "Use an http:// or https:// proxy."
-            )
-        try:
-            host, port = parts.hostname, parts.port
-        except ValueError as e:
-            raise ValueError(f"CRAWLER_PROXY has an invalid port: {e}") from None
-        if scheme not in ("http", "https") or not host:
-            raise ValueError(
-                "CRAWLER_PROXY must be an http:// or https:// URL with a host, "
-                "e.g. http://proxy.example.com:8080"
-            )
-        if self.CRAWLER_PROXY_USERNAME:
-            user, password = self.CRAWLER_PROXY_USERNAME, self.CRAWLER_PROXY_PASSWORD
-        else:
-            user = unquote(parts.username or "")
-            password = unquote(parts.password or "")
-        netloc = f"[{host}]" if ":" in host else host
-        if port:
-            netloc += f":{port}"
-        if user:
-            secret = "***" if redact else quote(password, safe="")
-            netloc = f"{quote(user, safe='')}:{secret}@{netloc}"
-        return urlunsplit((scheme, netloc, "", "", ""))
+        """The proxy URL Scrapy should use (see app/crawler/proxy.py), or None."""
+        from app.crawler.proxy import proxy_url
+        return proxy_url(self.CRAWLER_PROXY, self.CRAWLER_PROXY_USERNAME,
+                         self.CRAWLER_PROXY_PASSWORD, redact=redact)
 
     # Follow <img src> in addition to <a href> to discover images embedded in pages.
     # Disabled by default — enabling it causes the crawler to request every image
