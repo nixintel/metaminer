@@ -113,8 +113,16 @@ class S3FileStore:
         self.client.delete_object(Bucket=self.bucket, Key=self._key(ref))
 
 
-@lru_cache(maxsize=1)
 def get_file_store() -> FileStore:
-    if settings.RETAINED_STORAGE == "s3":
-        return S3FileStore(settings.S3_BUCKET, settings.S3_PREFIX)
-    return LocalFileStore(settings.RETAINED_FILES_DIR)
+    """The store the current settings choose (they can change in the admin panel)."""
+    return _store_for(settings.RETAINED_STORAGE, settings.RETAINED_FILES_DIR, settings.S3_BUCKET,
+                      settings.S3_PREFIX, settings.S3_ENDPOINT_URL, settings.S3_REGION)
+
+
+@lru_cache(maxsize=4)
+def _store_for(kind, root, bucket, prefix, endpoint_url, region) -> FileStore:
+    # The S3 client reads endpoint and region from settings; they're in the cache
+    # key so a change builds a new client.
+    if kind == "s3":
+        return S3FileStore(bucket, prefix)
+    return LocalFileStore(root)

@@ -72,6 +72,12 @@ def REQUESTS(s):
         ("PATCH", f"{V1}/users/{{user_id}}"): dict(url=f"{V1}/users/{u['viewer'].id}",
                                                    json={"is_active": True}),
 
+        ("GET", f"{V1}/admin/settings"): dict(url=f"{V1}/admin/settings"),
+        ("PATCH", f"{V1}/admin/settings"): dict(url=f"{V1}/admin/settings",
+                                                json={"values": {"CRAWLER_DEPTH_LIMIT": 4}}),
+        ("DELETE", f"{V1}/admin/settings/{{key}}"): dict(url=f"{V1}/admin/settings/CRAWLER_DEPTH_LIMIT"),
+        ("GET", f"{V1}/settings/limits"): dict(url=f"{V1}/settings/limits"),
+
         ("POST", f"{V1}/projects"): dict(url=f"{V1}/projects", json={"name": "Charlie"}),
         ("GET", f"{V1}/projects"): dict(url=f"{V1}/projects"),
         ("GET", f"{V1}/projects/{{project_id}}"): dict(url=f"{V1}/projects/{a.id}"),

@@ -261,10 +261,14 @@ def run_crawl(tmp_path, monkeypatch):
     def _run(start_url: str, *, env: dict[str, str] | None = None,
              full_download: bool = False, file_types: list[str] | None = None,
              timeout: float = 90) -> CrawlResult:
-        for k, v in {**BASE_ENV, **(env or {})}.items():
-            monkeypatch.setenv(k, v)
-
+        from app.services.runtime_settings import BY_KEY
         from app.workers.crawl_tasks import _run_scrapy_in_process
+
+        merged = {**BASE_ENV, **(env or {})}
+        for k, v in merged.items():
+            monkeypatch.setenv(k, v)
+        # The proxy is panel only, so pass crawler settings the way a crawl task does.
+        overrides = {k: v for k, v in merged.items() if k in BY_KEY}
 
         ctx = multiprocessing.get_context("spawn")
         q = ctx.Queue()
@@ -273,6 +277,7 @@ def run_crawl(tmp_path, monkeypatch):
         proc = ctx.Process(
             target=_run_scrapy_in_process,
             args=(start_url, file_types, None, full_download, str(out), q),
+            kwargs={"settings_overrides": overrides},
             daemon=True,
         )
         proc.start()

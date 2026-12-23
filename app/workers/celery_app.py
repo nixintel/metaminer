@@ -1,5 +1,5 @@
 from celery import Celery
-from celery.signals import worker_process_init
+from celery.signals import task_prerun, worker_process_init
 from kombu import Queue
 from config import settings
 
@@ -22,8 +22,17 @@ import app.models.telegram_credentials  # noqa: E402,F401
 
 @worker_process_init.connect
 def init_worker_logging(**kwargs):
+    from app.services.runtime_settings import refresh_for_task
     from app.utils.logging_config import configure_logging
+    refresh_for_task()  # the panel's log settings apply from the start
     configure_logging(enable_db_handler=False)
+
+
+@task_prerun.connect
+def load_panel_settings(**kwargs):
+    # Settings changed in the admin panel reach a worker before its next task.
+    from app.services.runtime_settings import refresh_for_task
+    refresh_for_task()
 
 celery_app = Celery(
     "metaminer",

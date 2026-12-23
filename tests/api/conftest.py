@@ -200,7 +200,20 @@ def stubs(monkeypatch, tmp_path):
     roots.mkdir()
     (roots / "file.txt").write_text("hello")
     monkeypatch.setattr(settings, "MANUAL_SUBMIT_ROOTS", [roots])
-    return SimpleNamespace(celery=fakes, manual_root=roots)
+
+    # Settings panel: no Redis (tests/conftest.py also stops reloading between
+    # requests), and whatever a test saves is put back afterwards.
+    from app.services import runtime_settings
+    announced = []
+
+    async def record_announcement():
+        announced.append(True)
+
+    monkeypatch.setattr(runtime_settings, "publish_change", record_announcement)
+    monkeypatch.setattr(runtime_settings, "_overrides", {})
+    for key in runtime_settings.BY_KEY:
+        monkeypatch.setattr(settings, key, getattr(settings, key))
+    return SimpleNamespace(celery=fakes, manual_root=roots, settings_announced=announced)
 
 
 @pytest.fixture

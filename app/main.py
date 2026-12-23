@@ -7,15 +7,22 @@ import logging
 from config import settings
 from app.utils.logging_config import configure_logging, drain_log_queue
 from app.auth import current_user
+from app.database import AsyncSessionLocal, get_db
+from app.services import runtime_settings
 from app.routers import (
     auth, health, projects, submissions, crawl, tasks, metadata, logs, scheduled_crawls,
-    telegram, filters, filter_groups, users,
+    telegram, filters, filter_groups, users, admin_settings,
 )
 import app.models.registry  # noqa: F401  (load every model so relationships resolve)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        async with AsyncSessionLocal() as db:
+            await runtime_settings.maybe_refresh(db)  # panel values, before logging starts
+    except Exception as e:
+        logging.getLogger("metaminer").warning("Settings panel values not loaded: %s", e)
     configure_logging()
     # Migrations are a separate deploy step: `python -m app.cli db upgrade`.
     # Ensure temp, retained, and telegram session dirs exist
@@ -42,13 +49,20 @@ app = FastAPI(
 )
 
 # Public routes: the healthcheck (root level, not under /api/v1) and login.
+async def refresh_settings(db=Depends(get_db)):
+    """Pick up settings changed in the admin panel (checks at most every few seconds)."""
+    await runtime_settings.maybe_refresh(db)
+
+
 app.include_router(health.router)
-app.include_router(auth.public_router, prefix=settings.API_PREFIX)
+app.include_router(auth.public_router, prefix=settings.API_PREFIX,
+                   dependencies=[Depends(refresh_settings)])
 
 # Everything else requires login. Routers are mounted under this parent, so any
 # new route is protected by default.
-api = APIRouter(prefix=settings.API_PREFIX, dependencies=[Depends(current_user)])
-for module in (auth, users, projects, submissions, crawl, tasks, metadata, logs,
+api = APIRouter(prefix=settings.API_PREFIX,
+                dependencies=[Depends(refresh_settings), Depends(current_user)])
+for module in (auth, users, admin_settings, projects, submissions, crawl, tasks, metadata, logs,
                scheduled_crawls, telegram, filters, filter_groups):
     api.include_router(module.router)
 app.include_router(api)

@@ -25,6 +25,7 @@ from pathlib import Path
 
 from app.workers.celery_app import celery_app
 from app.utils.cancel import check_cancel_flag, clear_cancel_flag
+from app.services.runtime_settings import crawl_values
 
 logger = logging.getLogger("metaminer.crawl_tasks")
 
@@ -44,12 +45,20 @@ def _run_scrapy_in_process(
     jobdir: str | None = None,
     allow_cross_domain: bool | None = None,
     task_id: int | None = None,
+    settings_overrides: dict | None = None,
 ):
-    """Runs inside a child process. Puts result dict into result_queue on completion."""
+    """Runs inside a child process. Puts result dict into result_queue on completion.
+
+    settings_overrides: the parent's admin-panel values. A spawned process starts
+    from the environment, which can't see the panel (and never holds the proxy).
+    """
     try:
         from scrapy.crawler import CrawlerProcess
         from app.crawler.scrapy_crawler import MetaminerSpider
         from config import settings as cfg
+        if settings_overrides:
+            from app.services.runtime_settings import apply
+            apply(settings_overrides)
 
         # This is a fresh spawned process — Celery's worker_process_init logging setup
         # did not run here, so the spider's own logs would never reach the DB. Attach a
@@ -264,6 +273,7 @@ async def _crawl_one_url(
         args=(url, allowed_file_types, depth_limit, full_download, output_dir,
               result_queue, robotstxt_obey, crawl_images, jobdir, allow_cross_domain,
               task_id),
+        kwargs={"settings_overrides": crawl_values()},
         daemon=False,
     )
     proc.start()

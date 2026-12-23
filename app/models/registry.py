@@ -15,3 +15,4 @@ import app.models.telegram_credentials  # noqa: F401
 import app.models.filter_criteria  # noqa: F401
 import app.models.filter_group  # noqa: F401
 import app.models.metadata_filter_match  # noqa: F401
+import app.models.app_setting  # noqa: F401

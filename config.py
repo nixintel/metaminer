@@ -3,6 +3,7 @@ from typing import Literal
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from pydantic import Field, model_validator
+from pydantic_settings import PydanticBaseSettingsSource
 
 from app.extraction.settings import ExtractionSettings, use_settings
 
@@ -47,6 +48,26 @@ USER_AGENT_PRESETS: dict[str, str] = {
         "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
     ),
 }
+
+
+# Set only in the admin settings panel: the environment and .env can't set these,
+# so proxy credentials never sit in a file or a container's environment.
+PANEL_ONLY = frozenset({"CRAWLER_PROXY", "CRAWLER_PROXY_USERNAME", "CRAWLER_PROXY_PASSWORD"})
+
+
+class _Without(PydanticBaseSettingsSource):
+    """A settings source with some keys dropped."""
+
+    def __init__(self, source: PydanticBaseSettingsSource, drop: frozenset[str]):
+        super().__init__(source.settings_cls)
+        self._source = source
+        self._drop = {k.upper() for k in drop}
+
+    def get_field_value(self, field, field_name):  # unused: __call__ does the work
+        return None, field_name, False
+
+    def __call__(self) -> dict:
+        return {k: v for k, v in self._source().items() if k.upper() not in self._drop}
 
 
 class Settings(ExtractionSettings):
@@ -283,6 +304,14 @@ class Settings(ExtractionSettings):
     # One .env serves every service, so skip keys that belong to others
     # (SECRET_KEY, GUI_*, SESSION_COOKIE_SECURE are the GUI's).
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
+                                   dotenv_settings, file_secret_settings):
+        # Explicit values (the panel's, passed by app.services.runtime_settings) win,
+        # then the environment and .env, minus the panel-only keys.
+        return (init_settings, _Without(env_settings, PANEL_ONLY),
+                _Without(dotenv_settings, PANEL_ONLY), file_secret_settings)
 
 
 settings = Settings()
