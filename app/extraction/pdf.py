@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
-from app.services.exiftool import extract_metadata, run_exiftool, ExiftoolError
-from app.services.file_service import make_temp_copy, delete_file_safe
+from app.extraction.exiftool import extract_metadata, run_exiftool, ExiftoolError
+from app.extraction.files import make_temp_copy, delete_file_safe
 
 logger = logging.getLogger("metaminer.pdf_service")
 

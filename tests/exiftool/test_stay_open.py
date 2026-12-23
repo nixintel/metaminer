@@ -18,8 +18,8 @@ import zlib
 
 import pytest
 
-from app.services import exiftool as ex
-from app.services.pdf_service import extract_pdf_both_variants
+from app.extraction import exiftool as ex
+from app.extraction.pdf import extract_pdf_both_variants
 
 pytestmark = [
     pytest.mark.local,
@@ -136,8 +136,8 @@ def test_missing_file_raises(tmp_path, monkeypatch):
 
 
 def test_pdf_rollback_still_recovers_previous_version(tmp_path, monkeypatch):
-    from config import settings
-    monkeypatch.setattr(settings, "TEMP_DIR", tmp_path / "temp")  # default is /app/data/temp
+    from app.extraction.settings import get_settings
+    monkeypatch.setattr(get_settings(), "TEMP_DIR", tmp_path / "temp")  # default is /app/data/temp
     pdf = make_pdf(tmp_path / "edited.pdf", "Original Author")
     subprocess.run(["exiftool", "-overwrite_original", "-PDF:Author=Changed Author", str(pdf)],
                    check=True, capture_output=True)

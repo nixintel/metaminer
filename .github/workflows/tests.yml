@@ -94,3 +94,9 @@ jobs:
       - name: Smoke-test imports
         # The GUI refuses to start without SECRET_KEY (tests/frontend checks that).
         run: docker run --rm -e SECRET_KEY=ci-only metaminer:ci python -c "import app.main, frontend.app, app.workers.celery_app"
+      - name: Extraction runs with no database, Redis or network
+        run: |
+          docker run --rm --network none metaminer:ci sh -c '
+            python -m app.extraction README.md Dockerfile > /tmp/out.jsonl &&
+            test "$(wc -l < /tmp/out.jsonl)" -eq 2 &&
+            python -c "from app.extraction import ExtractionResult; [ExtractionResult.model_validate_json(l) for l in open(\"/tmp/out.jsonl\")]"'

@@ -115,7 +115,7 @@ class TestMakeRecord:
 class TestExiftoolVersionCache:
     def test_version_is_looked_up_once_per_process(self, monkeypatch):
         from unittest.mock import MagicMock
-        from app.services import exiftool as ex
+        from app.extraction import exiftool as ex
 
         run = MagicMock(return_value=MagicMock(returncode=0, stdout="13.25\n"))
         monkeypatch.setattr(ex, "_version", None)
@@ -127,7 +127,7 @@ class TestExiftoolVersionCache:
 
     def test_failure_is_not_cached(self, monkeypatch):
         from unittest.mock import MagicMock
-        from app.services import exiftool as ex
+        from app.extraction import exiftool as ex
 
         run = MagicMock(side_effect=[FileNotFoundError(), MagicMock(returncode=0, stdout="13.25\n")])
         monkeypatch.setattr(ex, "_version", None)

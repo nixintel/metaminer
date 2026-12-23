@@ -74,6 +74,14 @@ Each project has one owner and any number of members:
 
 Any user can create projects; project names are unique per owner. Records in a project you can't see return `404`; actions your role doesn't allow return `403`.
 
+## Extraction on its own
+
+`app/extraction` reads metadata from local files with exiftool and needs no database, Redis or network. It's what remote crawl agents will run:
+
+```bash
+python -m app.extraction --pdf-mode on report.pdf photo.jpg   # one JSON result per line
+```
+
 ---
 
 ## API Overview

@@ -1,5 +1,5 @@
 """
-Unit tests for app/services/file_service.py
+Unit tests for app/services/file_service.py and app/extraction/files.py
 
 Tests file copy, retain, and delete operations using pytest's tmp_path fixture
 so no real filesystem paths from config are touched.
@@ -7,6 +7,7 @@ so no real filesystem paths from config are touched.
 import pytest
 from pathlib import Path
 from unittest.mock import patch
+from app.extraction.settings import get_settings
 from app.services.file_service import delete_file_safe, retain_file, make_temp_copy
 
 pytestmark = pytest.mark.unit
@@ -86,39 +87,36 @@ class TestRetainFile:
 
 
 class TestMakeTempCopy:
-    def test_creates_copy_in_temp_dir(self, tmp_path):
+    @pytest.fixture
+    def temp_dir(self, tmp_path, monkeypatch):
         temp_dir = tmp_path / "temp"
+        monkeypatch.setattr(get_settings(), "TEMP_DIR", temp_dir)
+        return temp_dir
+
+    def test_creates_copy_in_temp_dir(self, tmp_path, temp_dir):
         src = tmp_path / "original.pdf"
         src.write_bytes(b"PDF bytes")
 
-        with patch("app.services.file_service.settings") as mock_cfg:
-            mock_cfg.TEMP_DIR = temp_dir
-            dest = make_temp_copy(src)
+        dest = make_temp_copy(src)
 
         assert dest.exists()
         assert dest.parent == temp_dir
         assert dest.read_bytes() == b"PDF bytes"
 
-    def test_suffix_appended_to_filename(self, tmp_path):
-        temp_dir = tmp_path / "temp"
+    def test_suffix_appended_to_filename(self, tmp_path, temp_dir):
         src = tmp_path / "doc.pdf"
         src.write_bytes(b"content")
 
-        with patch("app.services.file_service.settings") as mock_cfg:
-            mock_cfg.TEMP_DIR = temp_dir
-            dest = make_temp_copy(src, suffix="_rollback_work")
+        dest = make_temp_copy(src, suffix="_rollback_work")
 
         assert "_rollback_work" in dest.name
         assert dest.suffix == ".pdf"
 
-    def test_filename_includes_hash_fragment(self, tmp_path):
-        temp_dir = tmp_path / "temp"
+    def test_filename_includes_hash_fragment(self, tmp_path, temp_dir):
         src = tmp_path / "doc.pdf"
         src.write_bytes(b"content")
 
-        with patch("app.services.file_service.settings") as mock_cfg:
-            mock_cfg.TEMP_DIR = temp_dir
-            dest = make_temp_copy(src)
+        dest = make_temp_copy(src)
 
         # Filename should be: stem_<8-char-hash>.ext
         assert dest.stem != "doc"  # hash fragment appended

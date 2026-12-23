@@ -1,11 +1,11 @@
 """
-Unit tests for app/services/pdf_service.py
+Unit tests for app/extraction/pdf.py
 
 Tests PDF detection and structural error pattern matching.
 No subprocess calls or database access required.
 """
 import pytest
-from app.services.pdf_service import is_pdf, _is_structural_pdf_error
+from app.extraction.pdf import is_pdf, _is_structural_pdf_error
 
 pytestmark = pytest.mark.unit
 

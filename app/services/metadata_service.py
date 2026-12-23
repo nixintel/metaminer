@@ -8,8 +8,8 @@ from sqlalchemy import select
 from app.models.file_submission import FileSubmission
 from app.models.metadata_record import MetadataRecord
 from app.models.metadata_filter_match import MetadataFilterMatch
-from app.services.exiftool import extract_metadata, get_exiftool_version, ExiftoolError
-from app.services.pdf_service import is_pdf, extract_pdf_both_variants
+from app.extraction.exiftool import extract_metadata, get_exiftool_version, ExiftoolError
+from app.extraction.pdf import is_pdf, extract_pdf_both_variants
 from app.services.file_service import retain_file
 from app.utils.helpers import sha256_file
 from config import settings

@@ -1,7 +1,9 @@
-from pydantic_settings import BaseSettings
-from pydantic import Field, model_validator
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
+
+from pydantic import Field, model_validator
+
+from app.extraction.settings import ExtractionSettings, use_settings
 
 
 # Preset user agents selectable via CRAWLER_USER_AGENT_PRESET.
@@ -46,7 +48,10 @@ USER_AGENT_PRESETS: dict[str, str] = {
 }
 
 
-class Settings(BaseSettings):
+class Settings(ExtractionSettings):
+    # PDF_MODE_ENABLED, EXIFTOOL_PATH, EXIFTOOL_TIMEOUT_SECONDS and TEMP_DIR are
+    # inherited from ExtractionSettings (app/extraction/settings.py).
+
     # --- Application ---
     APP_NAME: str = "metaminer"
     APP_VERSION: str = "0.1.0"
@@ -90,16 +95,8 @@ class Settings(BaseSettings):
 
     # --- File Retention ---
     RETAIN_FILES: bool = False
-    RETAINED_FILES_DIR: Path = Path("/app/data/retained_files")
-    TEMP_DIR: Path = Path("/app/data/temp")
     TEMP_FILE_TTL_HOURS: int = 1
-
-    # --- PDF Mode ---
-    PDF_MODE_ENABLED: bool = True
-
-    # --- exiftool ---
-    EXIFTOOL_PATH: str = "exiftool"
-    EXIFTOOL_TIMEOUT_SECONDS: int = 30
+    RETAINED_FILES_DIR: Path = Path("/app/data/retained_files")
 
     # --- Crawler (Scrapy) ---
     CRAWLER_DEPTH_LIMIT: int = 3
@@ -264,7 +261,8 @@ class Settings(BaseSettings):
     FRONTEND_PORT: int = 5000
     API_BASE_URL: str = "http://api:8000"
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "forbid"}
 
 
 settings = Settings()
+use_settings(settings)  # extraction code reads this same object

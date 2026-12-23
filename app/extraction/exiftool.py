@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tenacity import retry, stop_after_attempt, wait_fixed, retry_if_exception_type
-from config import settings
+from app.extraction.settings import get_settings
 
 logger = logging.getLogger("metaminer.exiftool")
 
@@ -109,7 +109,7 @@ class StayOpenExiftool:
         return self._proc.pid if self._proc else None
 
     def _start(self):
-        command = self._command or [settings.EXIFTOOL_PATH]
+        command = self._command or [get_settings().EXIFTOOL_PATH]
         try:
             self._proc = subprocess.Popen(
                 [*command, "-stay_open", "True", "-@", "-"],
@@ -167,7 +167,7 @@ class StayOpenExiftool:
         for arg in args:
             if "\n" in arg or "\r" in arg:
                 raise ExiftoolError(f"exiftool argument contains a newline: {arg!r}")
-        timeout = self._timeout or settings.EXIFTOOL_TIMEOUT_SECONDS
+        timeout = self._timeout or get_settings().EXIFTOOL_TIMEOUT_SECONDS
         with self._lock:
             if self._owner_pid != os.getpid():
                 self._reset_after_fork()
@@ -253,7 +253,7 @@ def get_exiftool_version() -> str | None:
         return _version
     try:
         result = subprocess.run(
-            [settings.EXIFTOOL_PATH, "-ver"],
+            [get_settings().EXIFTOOL_PATH, "-ver"],
             capture_output=True,
             text=True,
             timeout=5,
