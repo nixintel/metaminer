@@ -17,6 +17,9 @@ services:
   # uses the database waits for it to finish successfully.
   migrate:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     command: python -m app.cli db upgrade
     environment:
       - DATABASE_URL=postgresql+asyncpg://metaminer:metaminer@postgres:5432/metaminer
@@ -27,6 +30,9 @@ services:
 
   api:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     ports:
       - "8000:8000"
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
@@ -53,6 +59,9 @@ services:
 
   worker-manual:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     # prefork pool: parallel processes for manual file extraction + maintenance tasks
     # Set CELERY_TASK_CONCURRENCY in .env to control the number of processes (default 4).
     command: celery -A app.workers.celery_app worker --loglevel=info
@@ -81,6 +90,9 @@ services:
 
   worker-crawl:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     # solo pool: one crawl TASK at a time per container — avoids Celery's daemon-process
     # restriction that prevents Scrapy's subprocess from spawning.
     # Two concurrency knobs that multiply:
@@ -120,6 +132,9 @@ services:
 
   worker-telegram:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     # solo pool: one telegram task at a time per container.
     # anon.session is not safe for concurrent access — keep TELEGRAM_WORKER_COUNT=1
     # unless you are using separate session files per instance.
@@ -152,6 +167,9 @@ services:
 
   beat:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     # Celery beat scheduler — runs the periodic maintenance tasks.
     # Only ever run one instance of this service to avoid duplicate task dispatch.
     command: celery -A app.workers.celery_app beat --loglevel=info
@@ -171,6 +189,9 @@ services:
 
   frontend:
     build: .
+    env_file:  # passed at runtime; .dockerignore keeps it out of the image
+      - path: .env
+        required: false
     command: flask --app frontend.app run --host=0.0.0.0 --port=5000
     ports:
       - "5000:5000"

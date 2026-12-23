@@ -30,7 +30,8 @@ cd metaminer
 cp .env.example .env
 # Set SECRET_KEY (the GUI refuses to start without it):
 python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(32))" >> .env
-# Edit .env if you need to change any other defaults (database credentials, crawler settings, etc.)
+# .env holds only connections, secrets, paths and process counts. Everything else
+# is set in the GUI under Settings once you're logged in (see "Settings" below).
 
 # 3. Build and start all services
 # The one-off `migrate` service applies database migrations first; the other services wait for it.
@@ -74,12 +75,22 @@ Each project has one owner and any number of members:
 
 Any user can create projects; project names are unique per owner. Records in a project you can't see return `404`; actions your role doesn't allow return `403`.
 
+## Settings
+
+Admins change most settings in the GUI under **Settings**: crawler, proxy, extraction, retention, Telegram limits, accounts and logs. A saved value reaches the API and workers within a few seconds, with no restart. Crawls already running keep the values they started with, and the log settings marked "takes effect after a restart" need one.
+
+Each setting comes from, in order: the panel, then `.env` or the environment, then the default in `config.py`. The panel shows which, and **Reset** drops the panel value. The proxy URL and login can only be set in the panel, so they never sit in a file or a container's environment. Values are checked before they're saved; a bad one is refused with a message.
+
+`.env` keeps what a process needs before it can reach the database: connection URLs, `SECRET_KEY`, the S3 key pair, Telegram API credentials, server paths (`MANUAL_SUBMIT_ROOTS`, `EXIFTOOL_PATH`), process counts and the GUI's own options. See `.env.example`. Compose passes `.env` to the containers at runtime; `.dockerignore` keeps it out of the images.
+
+The API has the same settings at `GET/PATCH /api/v1/admin/settings` and `DELETE /api/v1/admin/settings/{key}` (admins only).
+
 ## Retained files
 
-Files submitted or crawled with `retain_files` are kept after extraction. `RETAINED_STORAGE` sets where:
+Files submitted or crawled with `retain_files` are kept after extraction. **Settings → Retention → Where retained files go** chooses:
 
 - `local` (default, for development): under `RETAINED_FILES_DIR/<project_id>/`.
-- `s3` (for production): in `S3_BUCKET` under `S3_PREFIX`, on AWS or any S3-compatible store (set `S3_ENDPOINT_URL` for MinIO, R2 and similar). Credentials come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` if set, otherwise from boto3's usual chain (environment, profile, IAM role).
+- `s3` (for production): in the panel's bucket, under its key prefix, on AWS or any S3-compatible store (set the endpoint URL for MinIO, R2 and similar). Credentials come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `.env` if set, otherwise from boto3's usual chain (environment, profile, IAM role).
 
 Switching storage doesn't move files kept before the switch.
 

@@ -1,0 +1,23 @@
+# Secrets reach containers at runtime (docker-compose.yml env_file), never the image.
+.env
+.env.*
+!.env.example
+
+# Local state
+.git/
+.venv/
+venv/
+data/
+logs/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+pytest-output.txt
+
+# Editor and assistant files
+.vscode/
+.idea/
+.claude/
+PLAN.md
+TODO.md
+manual_test.md
