@@ -18,6 +18,8 @@ Policies:
   project:viewer  read access to the route's project
   project:editor  write access to the route's project
   project:owner   owner of the route's project
+  agent           a crawl agent's token (/agent/v1 only; user sessions get 401)
+  agent:enrolment a single-use enrolment token (POST /agent/v1/register)
 """
 from __future__ import annotations
 
@@ -29,7 +31,8 @@ from app.database import get_db
 from app.models.user import User
 from app.services.auth_service import resolve_session
 
-POLICIES = ("public", "authenticated", "admin", "project:viewer", "project:editor", "project:owner")
+POLICIES = ("public", "authenticated", "admin", "project:viewer", "project:editor", "project:owner",
+            "agent", "agent:enrolment")
 
 _bearer = HTTPBearer(auto_error=False, description="Session token from POST /auth/login")
 
@@ -53,6 +56,40 @@ async def current_user(
     return user
 
 
+async def current_agent(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: AsyncSession = Depends(get_db),
+):
+    """The crawl agent, from its Authorization: Bearer agent token. 401 otherwise."""
+    from app.services.agent_service import resolve_agent
+
+    agent = None
+    if creds is not None and creds.scheme.lower() == "bearer" and creds.credentials:
+        agent = await resolve_agent(db, creds.credentials)
+    if agent is None:
+        raise HTTPException(status_code=401, detail="Not a valid agent token",
+                            headers={"WWW-Authenticate": "Bearer"})
+    request.state.agent = agent
+    return agent
+
+
+async def current_enrolment(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: AsyncSession = Depends(get_db),
+):
+    """The unused, unexpired enrolment for the Bearer enrolment token. 401 otherwise."""
+    from app.services.agent_service import resolve_enrolment
+
+    enrolment = None
+    if creds is not None and creds.scheme.lower() == "bearer" and creds.credentials:
+        enrolment = await resolve_enrolment(db, creds.credentials)
+    if enrolment is None:
+        raise HTTPException(status_code=401, detail="Enrolment token invalid, used or expired",
+                            headers={"WWW-Authenticate": "Bearer"})
+    return enrolment
+
+
 async def require_admin(user: User = Depends(current_user)) -> User:
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Admins only")
@@ -69,6 +106,12 @@ def policy(name: str):
             return None
     elif name == "public":
         async def _policy() -> None:
+            return None
+    elif name == "agent":
+        async def _policy(agent=Depends(current_agent)) -> None:
+            return None
+    elif name == "agent:enrolment":
+        async def _policy(enrolment=Depends(current_enrolment)) -> None:
             return None
     else:
         async def _policy(user: User = Depends(current_user)) -> None:

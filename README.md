@@ -77,7 +77,7 @@ Any user can create projects; project names are unique per owner. Records in a p
 
 ## Settings
 
-Admins change most settings in the GUI under **Settings**: crawler, proxy, extraction, retention, Telegram limits, accounts and logs. A saved value reaches the API and workers within a few seconds, with no restart. Crawls already running keep the values they started with, and the log settings marked "takes effect after a restart" need one.
+Admins change most settings in the GUI under **Settings**: crawler, proxy, extraction, retention, agents, Telegram limits, accounts and logs. A saved value reaches the API and workers within a few seconds, with no restart. Crawls already running keep the values they started with, and the log settings marked "takes effect after a restart" need one.
 
 Each setting comes from, in order: the panel, then `.env` or the environment, then the default in `config.py`. The panel shows which, and **Reset** drops the panel value. The proxy URL and login can only be set in the panel, so they never sit in a file or a container's environment. Values are checked before they're saved; a bad one is refused with a message.
 
@@ -93,6 +93,30 @@ Files submitted or crawled with `retain_files` are kept after extraction. **Sett
 - `s3` (for production): in the panel's bucket, under its key prefix, on AWS or any S3-compatible store (set the endpoint URL for MinIO, R2 and similar). Credentials come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` in `.env` if set, otherwise from boto3's usual chain (environment, profile, IAM role).
 
 Switching storage doesn't move files kept before the switch.
+
+## Internal addresses
+
+Crawls never reach private, loopback, link-local, shared (100.64/10, used by Tailscale), multicast or cloud metadata addresses, for IPv4 and IPv6, and only `http` and `https` URLs are crawled. To crawl an internal site on purpose, add it under **Settings → Crawler → Internal targets allowed**: a network (`10.1.0.0/16`), an address, or a hostname (`*.corp.example` for a domain and every name under it).
+
+There are two checks:
+
+- When a crawl or schedule is saved, URLs whose host is an internal address written out, or a name like `localhost`, are refused with a 422. The API doesn't look names up, so the central server never queries DNS for the sites users ask about.
+- While crawling, every request is checked again, redirects included, and so is the address each hostname resolves to, at the moment of connecting. A name that points inside, or whose DNS answer changes, is refused. The crawl reports a refused name as a failed DNS lookup, and the task log says it was blocked.
+
+With a proxy set, the proxy resolves hostnames, so only addresses written in URLs can be checked. Configure the proxy itself not to reach internal networks.
+
+## Crawl agents
+
+Crawls can run on remote crawl agents instead of the `worker-crawl` service. **Settings → Agents → Run crawls on** switches manual and scheduled crawls together. It applies to crawls started after the change and defaults to `celery`. The agent program itself comes in a later step; the central side is ready.
+
+```bash
+docker compose exec api python -m app.cli agent enrol --name agent-1   # prints a single-use token, once
+docker compose exec api python -m app.cli agent list
+docker compose exec api python -m app.cli agent drain agent-1          # finish the current job, take no more
+docker compose exec api python -m app.cli agent revoke agent-1         # token stops working; its jobs are requeued
+```
+
+An agent swaps the enrolment token for its own token at `POST /agent/v1/register`. Agent tokens work only under `/agent/v1`, and user logins only under `/api/v1`. Each start URL becomes a job. An agent claims a job, renews its lease with heartbeats, and sends results in batches. A job whose agent stops responding goes back to the queue after 90 seconds, up to **Attempts per start URL** times. Only one job per site runs at a time. Results carry receipts, so a batch sent twice, or sent again after a job moves to another agent, is saved once. Cancelling a crawl stops queued jobs at once and running ones at their next heartbeat (every 20 seconds); results already received are kept.
 
 ## Extraction on its own
 

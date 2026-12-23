@@ -81,6 +81,7 @@ celery_app.conf.update(
         "metaminer.purge_old_logs":                         {"queue": "maintenance"},
         "metaminer.cleanup_temp_files":                     {"queue": "maintenance"},
         "metaminer.dispatch_scheduled_crawls":              {"queue": "maintenance"},
+        "metaminer.requeue_expired_agent_jobs":             {"queue": "maintenance"},
         "metaminer.dispatch_scheduled_telegram_scrapes":    {"queue": "maintenance"},
     },
 
@@ -92,6 +93,10 @@ celery_app.conf.update(
         "dispatch-scheduled-telegram-scrapes": {
             "task": "metaminer.dispatch_scheduled_telegram_scrapes",
             "schedule": 60,  # every minute — checks for due scheduled telegram scrapes
+        },
+        "requeue-expired-agent-jobs": {
+            "task": "metaminer.requeue_expired_agent_jobs",
+            "schedule": 60,  # every minute — jobs whose agent stopped heartbeating
         },
         "purge-old-logs-daily": {
             "task": "metaminer.purge_old_logs",

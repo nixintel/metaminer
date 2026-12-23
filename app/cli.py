@@ -6,6 +6,14 @@ Metaminer admin commands.
         Creates an admin account (prompts for the password; --password-stdin reads
         it from stdin instead) and makes it the owner of every project created
         before accounts existed. There are no default credentials.
+
+    python -m app.cli agent enrol --name NAME [--label L ...] [--hours 24]
+        Prints a single-use enrolment token for a crawl agent, once. The agent swaps
+        it for its own token when it registers.
+    python -m app.cli agent list
+    python -m app.cli agent drain NAME      # finish the current job, take no more
+    python -m app.cli agent activate NAME   # undo drain
+    python -m app.cli agent revoke NAME     # token stops working; its jobs go back to the queue
 """
 from __future__ import annotations
 
@@ -73,6 +81,57 @@ def _create_admin(args) -> int:
     return 0
 
 
+async def _with_db(fn):
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    import app.models.registry  # noqa: F401
+    from config import settings
+
+    engine = create_async_engine(settings.DATABASE_URL)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            result = await fn(db)
+            await db.commit()
+            return result
+    finally:
+        await engine.dispose()
+
+
+def _agent(args) -> int:
+    import asyncio
+
+    from app.services import agent_service
+
+    async def run(db):
+        from sqlalchemy import select
+        from app.models.agent import Agent
+
+        if args.agent_command == "enrol":
+            token = await agent_service.create_enrolment(db, args.name, args.label, args.hours)
+            print(f"Enrolment token for agent {args.name!r} (single use, valid {args.hours} h):")
+            print(token)
+            print("Give it to the agent as METAMINER_ENROLMENT_TOKEN. It is not shown again.")
+        elif args.agent_command == "list":
+            agents = (await db.execute(select(Agent).order_by(Agent.name))).scalars().all()
+            if not agents:
+                print("No agents.")
+            for a in agents:
+                seen = a.last_seen_at.isoformat(timespec="seconds") if a.last_seen_at else "never"
+                print(f"{a.name}\t{a.status}\tversion={a.version or '?'}\t"
+                      f"capacity={a.capacity}\tlabels={','.join(a.labels) or '-'}\tlast_seen={seen}")
+        else:
+            status = {"drain": "draining", "activate": "active", "revoke": "revoked"}[args.agent_command]
+            agent = await agent_service.set_status(db, args.name, status)
+            print(f"Agent {agent.name!r} is now {agent.status}.")
+
+    try:
+        asyncio.run(_with_db(run))
+    except agent_service.AgentError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="Metaminer admin commands")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -87,6 +146,21 @@ def build_parser() -> argparse.ArgumentParser:
     admin.add_argument("--password-stdin", action="store_true",
                        help="read the password from the first line of stdin")
     admin.set_defaults(func=_create_admin)
+
+    agent = sub.add_parser("agent", help="crawl agents")
+    agent_sub = agent.add_subparsers(dest="agent_command", required=True)
+    enrol = agent_sub.add_parser("enrol", help="print a single-use enrolment token for a new agent")
+    enrol.add_argument("--name", required=True)
+    enrol.add_argument("--label", action="append", default=[],
+                       help="a label jobs can require (repeatable)")
+    enrol.add_argument("--hours", type=int, default=24, help="how long the token is valid")
+    agent_sub.add_parser("list", help="list agents")
+    for name, text in (("drain", "finish the current job and take no more"),
+                       ("activate", "take jobs again after a drain"),
+                       ("revoke", "disable the agent's token; its jobs go back to the queue")):
+        cmd = agent_sub.add_parser(name, help=text)
+        cmd.add_argument("name")
+    agent.set_defaults(func=_agent)
 
     return parser
 

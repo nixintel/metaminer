@@ -128,11 +128,13 @@ async def ingest_result(
     *,
     task_id: int | None = None,
     retain_from: str | Path | None = None,
+    retained_ref: str | None = None,
     active_filters=None,
 ) -> dict:
     """Save an ExtractionResult to a project, unless the project already has the file.
 
     retain_from: a local copy of the file to keep in the retained-file store.
+    retained_ref: the file's ref, when it is in the store already (an agent's upload).
     active_filters: a preloaded FilterSet; loaded here if not given.
     Flushes but doesn't commit. Returns the same summary as process_single_file.
     """
@@ -143,7 +145,7 @@ async def ingest_result(
         )
         return _skipped(project_id, result.file_name, source.submission_mode)
 
-    retained_path = None
+    retained_path = retained_ref
     if retain_from is not None:
         retained_path = await asyncio.to_thread(
             get_file_store().put, Path(retain_from), project_id, result.file_name

@@ -275,6 +275,14 @@ class Settings(ExtractionSettings):
         parse_allowlist(v)  # raises ValueError on a bad entry
         return v
 
+    # Where crawls run: "celery" (the worker-crawl service) or "agent" (crawl agents
+    # claim them over /agent/v1). Manual and scheduled crawls follow it alike.
+    CRAWL_BACKEND: Literal["celery", "agent"] = "celery"
+    # Agent leases: a job goes back to the queue if its agent misses heartbeats this long.
+    AGENT_LEASE_SECONDS: int = 90
+    AGENT_HEARTBEAT_SECONDS: int = 20
+    AGENT_JOB_MAX_ATTEMPTS: int = 3
+
     # Partial download: fetch only first N MB to extract header metadata (faster)
     CRAWLER_PARTIAL_DOWNLOAD_ENABLED: bool = True
     CRAWLER_PARTIAL_DOWNLOAD_SIZE_MB: int = 10

@@ -7,6 +7,7 @@ The walk sends each route a valid request as each persona and checks the status:
              403 on admin routes
   viewer, editor, owner of project A: allowed at or above the route's role, else 403
   admin      allowed everywhere
+  agent routes (/agent/v1) take agent or enrolment tokens only: every persona gets 401
 
 "Allowed" means the request got past access control: not 401/403/404, and not 422
 (which would mean this test sent a bad request and checked nothing).
@@ -175,13 +176,30 @@ def REQUESTS(s):
         ("DELETE", f"{V1}/filter-groups/{{group_id}}"): dict(url=f"{V1}/filter-groups/{a.group.id}"),
         ("POST", f"{V1}/filter-groups/{{group_id}}/backfill"): dict(
             url=f"{V1}/filter-groups/{a.group.id}/backfill", json={"project_id": a.id}),
+
+        ("POST", f"{AG}/register"): dict(url=f"{AG}/register", json={}),
+        ("POST", f"{AG}/jobs/claim"): dict(url=f"{AG}/jobs/claim"),
+        ("POST", f"{AG}/jobs/{{job_id}}/heartbeat"): dict(url=f"{AG}/jobs/1/heartbeat", json=LEASE),
+        ("POST", f"{AG}/jobs/{{job_id}}/results"): dict(url=f"{AG}/jobs/1/results", json=LEASE),
+        ("POST", f"{AG}/jobs/{{job_id}}/upload-url"): dict(url=f"{AG}/jobs/1/upload-url", json=LEASE),
+        ("PUT", f"{AG}/jobs/{{job_id}}/uploads/{{upload_id}}"): dict(
+            url=f"{AG}/jobs/1/uploads/x", params=LEASE, content=b"x"),
+        ("POST", f"{AG}/jobs/{{job_id}}/logs"): dict(url=f"{AG}/jobs/1/logs", json=LEASE),
+        ("POST", f"{AG}/jobs/{{job_id}}/complete"): dict(url=f"{AG}/jobs/1/complete", json=LEASE),
+        ("POST", f"{AG}/jobs/{{job_id}}/fail"): dict(url=f"{AG}/jobs/1/fail", json=LEASE),
     }
+
+
+AG = "/agent/v1"
+LEASE = {"lease_id": "x"}
 
 
 def expected(policy: str, persona: str, scoped: bool) -> int | str:
     """'allow', or the status the persona should get."""
     if policy == "public":
         return "allow"
+    if policy.startswith("agent"):
+        return 401
     if persona == "anonymous":
         return 401
     if policy == "authenticated" or persona == "admin":

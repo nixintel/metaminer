@@ -108,6 +108,13 @@ PANEL: tuple[PanelSetting, ...] = (
     _S("S3_ENDPOINT_URL", "Retention", "S3 endpoint URL", "Empty for AWS; set for MinIO, R2 and similar."),
     _S("S3_REGION", "Retention", "S3 region"),
     _S("TEMP_FILE_TTL_HOURS", "Retention", "Delete temp files after (hours)", min=1),
+    # --- Agents ---
+    _S("CRAWL_BACKEND", "Agents", "Run crawls on",
+       "celery: this server's crawl worker. agent: crawl agents. Applies to crawls started "
+       "after the change, manual and scheduled alike."),
+    _S("AGENT_JOB_MAX_ATTEMPTS", "Agents", "Attempts per start URL",
+       "A job goes back to the queue when its agent stops responding, until this many tries.",
+       min=1, max=10),
     # --- Telegram ---
     _S("TELEGRAM_ALLOWED_FILE_TYPES", "Telegram", "File types to download", "Extensions, one per line or comma-separated."),
     _S("TELEGRAM_MAX_FILE_SIZE_MB", "Telegram", "Largest file (MB)", min=1),

@@ -11,7 +11,7 @@ from app.database import AsyncSessionLocal, get_db
 from app.services import runtime_settings
 from app.routers import (
     auth, health, projects, submissions, crawl, tasks, metadata, logs, scheduled_crawls,
-    telegram, filters, filter_groups, users, admin_settings,
+    telegram, filters, filter_groups, users, admin_settings, agent_api,
 )
 import app.models.registry  # noqa: F401  (load every model so relationships resolve)
 
@@ -66,6 +66,10 @@ for module in (auth, users, admin_settings, projects, submissions, crawl, tasks,
                scheduled_crawls, telegram, filters, filter_groups):
     api.include_router(module.router)
 app.include_router(api)
+
+# Crawl agents: their own tokens, their own prefix, outside the login requirement.
+app.include_router(agent_api.router, dependencies=[Depends(refresh_settings)])
+app.add_middleware(agent_api.AgentBodyLimit)
 
 
 @app.exception_handler(Exception)

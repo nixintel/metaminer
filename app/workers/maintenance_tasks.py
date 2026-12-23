@@ -19,8 +19,7 @@ def dispatch_scheduled_crawls():
     async def _run():
         from app.database import make_task_session_factory
         from app.models.scheduled_crawl import ScheduledCrawl
-        from app.workers.crawl_tasks import run_crawl_task
-        from app.models.task import Task
+        from app.services.crawl_dispatch import dispatch_crawl
         from sqlalchemy import select
         import json
 
@@ -48,40 +47,22 @@ def dispatch_scheduled_crawls():
                 urls = schedule.urls  # list[str] via model property
 
                 async with SessionLocal() as db:
-                    import json as _json
-                    task = Task(
-                        project_id=schedule.project_id,
-                        task_type="crawl",
-                        created_by_user_id=schedule.created_by_user_id,
-                        config_json=_json.dumps({
-                            "urls": urls,
+                    task = await dispatch_crawl(
+                        db, project_id=schedule.project_id,
+                        created_by_user_id=schedule.created_by_user_id, urls=urls,
+                        options={
                             "depth_limit": schedule.depth_limit,
                             "allowed_file_types": allowed_file_types,
                             "full_download": schedule.full_download,
                             "retain_files": schedule.retain_files,
-                            "crawl_images": schedule.crawl_images,
+                            "deduplicate": True,  # always True for scheduled crawls
                             "robotstxt_obey": schedule.robotstxt_obey,
+                            "crawl_images": schedule.crawl_images,
                             "allow_cross_domain": schedule.allow_cross_domain,
-                            "scheduled_crawl_id": schedule.id,
-                        }),
+                        },
+                        extra_config={"scheduled_crawl_id": schedule.id},
                     )
-                    db.add(task)
-                    await db.flush()
                     task_id = task.id
-                    celery_result = run_crawl_task.delay(
-                        task_id,
-                        schedule.project_id,
-                        urls,
-                        schedule.depth_limit,
-                        allowed_file_types,
-                        schedule.full_download,
-                        schedule.retain_files,
-                        True,  # deduplicate — always True for scheduled crawls
-                        schedule.robotstxt_obey,
-                        schedule.crawl_images,
-                        schedule.allow_cross_domain,
-                    )
-                    task.celery_task_id = celery_result.id
                     await db.commit()
 
                 # Advance the schedule
@@ -231,3 +212,27 @@ def cleanup_temp_files():
 
     cleanup_temp_older_than(settings.TEMP_FILE_TTL_HOURS)
     logger.info(f"Cleaned up temp files older than {settings.TEMP_FILE_TTL_HOURS} hour(s)")
+
+
+@celery_app.task(name="metaminer.requeue_expired_agent_jobs", queue="maintenance")
+def requeue_expired_agent_jobs():
+    """
+    Runs every 60 seconds. Crawl jobs whose agent stopped renewing its lease go
+    back to the queue (or fail, after their last attempt). Claims do this too; this
+    covers the time when no agent is claiming.
+    """
+    async def _run():
+        from app.database import make_task_session_factory
+        from app.services.agent_service import requeue_expired
+
+        task_engine, SessionLocal = make_task_session_factory()
+        try:
+            async with SessionLocal() as db:
+                count = await requeue_expired(db)
+                await db.commit()
+            if count:
+                logger.warning("Took back %d crawl job(s) from agents that stopped responding", count)
+        finally:
+            await task_engine.dispose()
+
+    asyncio.run(_run())

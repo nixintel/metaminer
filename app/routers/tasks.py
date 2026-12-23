@@ -85,6 +85,12 @@ async def cancel_task(task_id: int, db: AsyncSession = Depends(get_db),
     if task.status in ("completed", "failed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"Task is already {task.status}")
 
+    # Crawls run by agents: queued jobs stop now, running ones at their next
+    # heartbeat. Before the task row changes, to lock rows jobs-first.
+    if task.task_type == "crawl":
+        from app.services.agent_service import cancel_jobs
+        await cancel_jobs(db, task_id)
+
     # Set Redis flag — running workers poll this and stop cleanly
     await async_set_cancel_flag(task_id)
 

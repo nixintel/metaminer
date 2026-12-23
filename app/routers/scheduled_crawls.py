@@ -8,6 +8,7 @@ from app.models.scheduled_crawl import ScheduledCrawl
 from app.models.user import User
 from app.access import not_found, require_project, restrict_to_visible
 from app.auth import current_user, policy
+from app.services.crawl_dispatch import check_targets
 from app.schemas.scheduled_crawl import (
     ScheduledCrawlCreate,
     ScheduledCrawlUpdate,
@@ -33,6 +34,7 @@ async def create_scheduled_crawl(
     user: User = Depends(current_user),
 ):
     await require_project(db, user, body.project_id, "editor")
+    check_targets(body.urls)
 
     schedule = ScheduledCrawl(
         project_id=body.project_id,
@@ -85,6 +87,8 @@ async def update_scheduled_crawl(
     user: User = Depends(current_user),
 ):
     schedule = await _get_schedule(db, user, schedule_id, "editor")
+    if body.urls is not None:
+        check_targets(body.urls)
 
     for field, value in body.model_dump(exclude_unset=True).items():
         if field == "urls":
