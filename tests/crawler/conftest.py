@@ -15,6 +15,7 @@ No database, Redis or internet access is needed.
 """
 from __future__ import annotations
 
+import json
 import http.client
 import multiprocessing
 import queue
@@ -251,6 +252,8 @@ BASE_ENV = {
     "CRAWLER_DOWNLOAD_TIMEOUT": "20",
     "CRAWLER_DEPTH_LIMIT": "3",
     "CRAWLER_PROXY": "",
+    # The test servers are on this machine, which crawls may not reach by default.
+    "CRAWLER_ALLOWED_INTERNAL_TARGETS": '["127.0.0.0/8", "::1", "localhost"]',
 }
 
 
@@ -261,14 +264,15 @@ def run_crawl(tmp_path, monkeypatch):
     def _run(start_url: str, *, env: dict[str, str] | None = None,
              full_download: bool = False, file_types: list[str] | None = None,
              timeout: float = 90) -> CrawlResult:
-        from app.services.runtime_settings import BY_KEY
+        from app.services.runtime_settings import BY_KEY, kind
         from app.workers.crawl_tasks import _run_scrapy_in_process
 
         merged = {**BASE_ENV, **(env or {})}
         for k, v in merged.items():
             monkeypatch.setenv(k, v)
         # The proxy is panel only, so pass crawler settings the way a crawl task does.
-        overrides = {k: v for k, v in merged.items() if k in BY_KEY}
+        overrides = {k: json.loads(v) if kind(k).startswith("list") else v
+                     for k, v in merged.items() if k in BY_KEY}
 
         ctx = multiprocessing.get_context("spawn")
         q = ctx.Queue()

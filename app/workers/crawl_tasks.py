@@ -112,6 +112,9 @@ def _run_scrapy_in_process(
             "METAMINER_MAX_FILE_BYTES": cfg.CRAWLER_MAX_FILE_SIZE_MB * 1024 * 1024,
             "DOWNLOAD_MAXSIZE": 0,
             "METAMINER_FULL_FETCH_TYPES": cfg.CRAWLER_FULL_FETCH_TYPES,
+            # No internal addresses unless allowed (app/crawler/guard_resolver.py).
+            "TWISTED_DNS_RESOLVER": "app.crawler.guard_resolver.GuardResolver",
+            "METAMINER_ALLOWED_INTERNAL_TARGETS": cfg.CRAWLER_ALLOWED_INTERNAL_TARGETS,
             "LOG_LEVEL": "INFO",
         }
 
@@ -173,6 +176,8 @@ _PERMANENT_START_ERRORS = (
     "Connection was refused",
     "ConnectionRefused",
     "No route to host",
+    "is an internal address",
+    "is an internal name",
 )
 
 

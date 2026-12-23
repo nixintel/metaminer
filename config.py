@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import PydanticBaseSettingsSource
 
 from app.extraction.settings import ExtractionSettings, use_settings
@@ -262,6 +262,18 @@ class Settings(ExtractionSettings):
     # Allow the crawler to follow links to domains other than the start URL domain.
     # Disabled by default to keep crawls scoped to the target site.
     CRAWLER_ALLOW_CROSS_DOMAIN: bool = False
+
+    # Internal addresses the crawler may reach (it reaches none by default): networks,
+    # addresses, and hostnames ("*.corp.example" for a domain). See app/crawler/netguard.py.
+    CRAWLER_ALLOWED_INTERNAL_TARGETS: list[str] = []
+
+    @field_validator("CRAWLER_ALLOWED_INTERNAL_TARGETS")
+    @classmethod
+    def validate_internal_targets(cls, v: list[str]) -> list[str]:
+        from app.crawler.netguard import parse_allowlist
+        v = [e.strip() for e in v if e.strip()]
+        parse_allowlist(v)  # raises ValueError on a bad entry
+        return v
 
     # Partial download: fetch only first N MB to extract header metadata (faster)
     CRAWLER_PARTIAL_DOWNLOAD_ENABLED: bool = True

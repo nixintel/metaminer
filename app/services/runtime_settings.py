@@ -84,6 +84,10 @@ PANEL: tuple[PanelSetting, ...] = (
     _S("CRAWLER_HTTPERROR_ALLOW_ALL", "Crawler", "Process error responses", "Pass 4xx/5xx pages to the spider."),
     _S("CRAWLER_HANDLE_HTTPSTATUS_LIST", "Crawler", "Accepted HTTP status", "Status codes, comma-separated."),
     _S("CRAWLER_DOWNLOAD_FAIL_ON_DATALOSS", "Crawler", "Fail on incomplete responses"),
+    _S("CRAWLER_ALLOWED_INTERNAL_TARGETS", "Crawler", "Internal targets allowed",
+       "Crawls never reach private, loopback, link-local or metadata addresses, except these: "
+       "networks (10.1.0.0/16), addresses, or hostnames (*.corp.example for a domain). "
+       "One per line. Through a proxy only addresses written in the URL can be checked."),
     # --- Proxy (panel only) ---
     _S("CRAWLER_PROXY", "Proxy", "Proxy URL",
        "http:// or https:// only; empty sends crawls direct. The proxy also resolves hostnames."),
