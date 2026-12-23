@@ -109,7 +109,10 @@ class DownloadLimitsMiddleware:
         request.meta[_RECEIVED_META] = 0
         request.meta.pop(OVERSIZED_META, None)
         request.meta[_PARTIAL_LIMIT_META] = self._partial_limit_for(request, headers)
-        if self.max_file_bytes and body_length and body_length > self.max_file_bytes:
+        # Without Content-Length, Twisted sends the string UNKNOWN_LENGTH (HTTP/2 sends
+        # None); bytes_received enforces the limit then.
+        if (self.max_file_bytes and isinstance(body_length, int)
+                and body_length > self.max_file_bytes):
             self._stop_oversized(request, body_length)
 
     def bytes_received(self, data, request, **kwargs):
