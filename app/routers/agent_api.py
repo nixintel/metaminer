@@ -21,7 +21,7 @@ from app.models.crawl_job import AgentUpload
 from app.models.log_entry import LogEntry
 from app.schemas.agent import (
     ClaimedJob, ClaimResponse, CompleteRequest, FailRequest, HeartbeatRequest, HeartbeatResponse,
-    JobOptions, JobStatusResponse, LogsRequest, RegisterRequest, RegisterResponse, ResultsRequest,
+    JobOptions, JobStatusResponse, LeaseRequest, LogsRequest, RegisterRequest, RegisterResponse, ResultsRequest,
     ResultsResponse, UploadUrlRequest, UploadUrlResponse,
 )
 from app.services import agent_results, agent_service
@@ -164,6 +164,15 @@ async def fail(job_id: int, body: FailRequest, db: AsyncSession = Depends(get_db
                                       files_seen=body.files_seen, failure_count=body.failure_count,
                                       failed_urls=[f.model_dump() for f in body.failed_urls])
     return JobStatusResponse(status=status)
+
+
+@router.post("/jobs/{job_id}/release", response_model=JobStatusResponse,
+             dependencies=[policy("agent")])
+async def release(job_id: int, body: LeaseRequest, db: AsyncSession = Depends(get_db),
+                  agent: Agent = Depends(current_agent)):
+    """Hand the job back unfinished, e.g. on shutdown. It doesn't use up an attempt."""
+    job = await _job(db, agent, job_id, body.lease_id)
+    return JobStatusResponse(status=await agent_service.release(db, job))
 
 
 # ── Request size ──────────────────────────────────────────────────────────────

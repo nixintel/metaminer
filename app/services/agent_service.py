@@ -323,6 +323,18 @@ async def fail(db: AsyncSession, job: CrawlJob, *, error: str, retryable: bool,
     return job.status
 
 
+async def release(db: AsyncSession, job: CrawlJob) -> str:
+    """Hand a job back unfinished (the agent is shutting down). Not counted as an attempt."""
+    if job.cancel_requested:
+        _release(job, "cancelled")
+    else:
+        job.attempt = max(job.attempt - 1, 0)
+        _release(job, "queued", "Handed back by its agent")
+    await db.flush()
+    await refresh_task(db, job.task_id)
+    return job.status
+
+
 # ── The parent task ───────────────────────────────────────────────────────────
 
 async def refresh_task(db: AsyncSession, task_id: int) -> Task | None:

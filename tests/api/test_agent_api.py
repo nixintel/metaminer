@@ -454,6 +454,19 @@ async def test_fail_requeues_until_out_of_attempts(client, seed, agent_backend, 
     assert t["status"] == "failed" and "https://example.com/" in t["crawl_errors"]
 
 
+async def test_release_hands_the_job_back_without_using_an_attempt(client, seed, agent_backend,
+                                                                   make_agent, monkeypatch):
+    monkeypatch.setattr(settings, "AGENT_JOB_MAX_ATTEMPTS", 1)
+    task = await start_crawl(client, seed, ["https://example.com/"])
+    first = await make_agent("leaving")
+    job = await first.claim_job()
+    assert (await first.job(job, "release")).json() == {"status": "queued"}
+    assert (await first.job(job, "heartbeat")).status_code == 409   # the lease is gone
+    again = await (await make_agent("staying")).claim_job()
+    assert again["job_id"] == job["job_id"] and again["attempt"] == 1
+    assert (await get_task(client, seed, task["id"]))["status"] == "running"
+
+
 async def test_task_completes_when_every_job_has(client, seed, agent_backend, make_agent):
     task = await start_crawl(client, seed, ["https://a.example/", "https://b.example/"])
     agent = await make_agent(capacity=2)

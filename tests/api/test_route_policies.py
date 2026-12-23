@@ -187,6 +187,7 @@ def REQUESTS(s):
         ("POST", f"{AG}/jobs/{{job_id}}/logs"): dict(url=f"{AG}/jobs/1/logs", json=LEASE),
         ("POST", f"{AG}/jobs/{{job_id}}/complete"): dict(url=f"{AG}/jobs/1/complete", json=LEASE),
         ("POST", f"{AG}/jobs/{{job_id}}/fail"): dict(url=f"{AG}/jobs/1/fail", json=LEASE),
+        ("POST", f"{AG}/jobs/{{job_id}}/release"): dict(url=f"{AG}/jobs/1/release", json=LEASE),
     }
 
 
