@@ -295,6 +295,88 @@ def user_update(uid):
     return redirect(url_for("users_list"))
 
 
+# ── Settings (admin) ──────────────────────────────────────────────────────────
+
+def _parse_setting(item, form):
+    """The value the form sent for one setting, or raise ValueError."""
+    raw = form.get(item["key"])
+    kind = item["kind"]
+    if kind == "bool":
+        return raw == "on"
+    raw = (raw or "").strip()
+    if kind == "int":
+        return int(raw)
+    if kind == "float":
+        return float(raw)
+    if kind in ("list_str", "list_int"):
+        parts = [p.strip() for p in re.split(r"[,\n]", raw) if p.strip()]
+        return [int(p) for p in parts] if kind == "list_int" else parts
+    return raw
+
+
+@app.get("/settings")
+def settings_page():
+    _require_admin_page()
+    panel = {"sections": [], "settings": []}
+    try:
+        panel = api_client.get_settings()
+    except Exception as e:
+        flash(_api_error(e, "load settings"), "error")
+    by_section = {s: [i for i in panel["settings"] if i["section"] == s] for s in panel["sections"]}
+    return render_template("settings/index.html", sections=by_section)
+
+
+@app.post("/settings/section/<section>")
+def settings_save(section):
+    """Send only the values that changed, so untouched settings keep their source."""
+    _require_admin_page()
+    try:
+        items = [i for i in api_client.get_settings()["settings"] if i["section"] == section]
+    except Exception as e:
+        flash(_api_error(e, "load settings"), "error")
+        return redirect(url_for("settings_page"))
+    changes, bad = {}, []
+    for item in items:
+        if item["kind"] == "secret":
+            if request.form.get(item["key"]):  # empty: keep the stored secret
+                changes[item["key"]] = request.form[item["key"]]
+            continue
+        try:
+            value = _parse_setting(item, request.form)
+        except ValueError:
+            bad.append(item["label"])
+            continue
+        if value != item["value"]:
+            changes[item["key"]] = value
+    if bad:
+        flash("Not a number: " + ", ".join(bad), "error")
+        return redirect(url_for("settings_page", _anchor=section))
+    if not changes:
+        flash("No changes.", "success")
+        return redirect(url_for("settings_page", _anchor=section))
+    try:
+        api_client.update_settings(changes)
+        restart = [i["label"] for i in items if i["key"] in changes and i["restart"]]
+        msg = f"{section} settings saved."
+        if restart:
+            msg += " Restart the services for these to take effect: " + ", ".join(restart) + "."
+        flash(msg, "success")
+    except Exception as e:
+        flash(_api_error(e, "save settings"), "error")
+    return redirect(url_for("settings_page", _anchor=section))
+
+
+@app.post("/settings/reset/<key>")
+def settings_reset(key):
+    _require_admin_page()
+    try:
+        api_client.reset_setting(key)
+        flash("Setting reset.", "success")
+    except Exception as e:
+        flash(_api_error(e, "reset the setting"), "error")
+    return redirect(url_for("settings_page", _anchor=request.form.get("section", "")))
+
+
 def _api_error(e: Exception, action: str = "complete this action") -> str:
     if isinstance(e, httpx.HTTPStatusError):
         try:
@@ -680,6 +762,30 @@ def submit_manual():
     default_project_id = request.args.get("project_id", type=int)
     return render_template("submit/manual.html", projects=_projects("editor"),
                            default_project_id=default_project_id)
+
+
+_limits_cache = {"at": 0.0, "upload_max_mb": None}
+
+
+def _upload_limit():
+    """Uploads follow the admin panel's limit; MAX_CONTENT_LENGTH is the fallback.
+
+    Runs first, before CSRFProtect reads the form (and so the whole upload).
+    """
+    if request.endpoint != "submit_manual_post" or not session.get(api_client.TOKEN_KEY):
+        return None
+    if time.monotonic() - _limits_cache["at"] > 30:
+        try:
+            _limits_cache["upload_max_mb"] = api_client.get_limits()["upload_max_mb"]
+            _limits_cache["at"] = time.monotonic()
+        except Exception:
+            pass
+    if _limits_cache["upload_max_mb"]:
+        request.max_content_length = int(_limits_cache["upload_max_mb"]) * 1024 * 1024
+    return None
+
+
+app.before_request_funcs.setdefault(None, []).insert(0, _upload_limit)
 
 
 @app.post("/submit/manual")

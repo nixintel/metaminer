@@ -31,13 +31,24 @@ RECORD = {"id": 5, "project_id": 7, "submission_id": 1, "raw_json": {"Author": "
           "extracted_at": "2026-01-01T00:00:00Z", "matched_groups": [], "matched_filters": []}
 
 
+def settings_panel(overrides=None):
+    """What GET /admin/settings returns, built by the real code."""
+    import json
+    from app.services import runtime_settings as rs
+    return json.loads(json.dumps({"sections": list(rs.SECTIONS),
+                                  "settings": rs.describe(overrides or {})}))
+
+
 class FakeAPI:
     def __init__(self):
         self.calls = []        # (method, path, headers, kwargs)
         self.status = {}       # (method, path) -> status override
         self.login_result = None
+        self.extra = {}        # path -> payload, checked first
 
     def payload(self, method, path):
+        if path in self.extra:
+            return self.extra[path]
         if path == "/auth/login":
             return self.login_result
         if path.endswith("/members"):
@@ -48,6 +59,7 @@ class FakeAPI:
             "/tasks": [TASK], "/tasks/3": TASK, "/tasks/summary": {},
             "/metadata": [RECORD], "/metadata/5": RECORD, "/logs": [],
             "/telegram/status": {"credentials_ok": True, "session_ok": True},
+            "/admin/settings": settings_panel(), "/settings/limits": {"upload_max_mb": 500},
         }
         if path in table:
             return table[path]
@@ -225,6 +237,7 @@ def test_upload_streams_files_to_the_api(client, api):
 def test_users_page_is_admin_only(client, api):
     _login(client, api, user=VIEWER)
     assert client.get("/users").status_code == 403
+    assert client.get("/settings").status_code == 403
 
 
 PAGES = ["/", "/account", "/projects", "/projects/7", "/projects/new", "/projects/7/edit",
@@ -236,7 +249,7 @@ PAGES = ["/", "/account", "/projects", "/projects/7", "/projects/new", "/project
 @pytest.mark.parametrize("user", [ADMIN, VIEWER], ids=["admin", "viewer"])
 def test_pages_render(client, api, user):
     _login(client, api, user=user)
-    pages = PAGES + (["/users"] if user is ADMIN else [])
+    pages = PAGES + (["/users", "/settings"] if user is ADMIN else [])
     for page in pages:
         resp = client.get(page)
         assert resp.status_code == 200, (page, resp.status_code)

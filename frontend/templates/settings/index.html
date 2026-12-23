@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Settings – Metaminer{% endblock %}
+
+{% block page_description %}
+<p class="page-desc">Settings for every service. A value saved here overrides <code>.env</code> and the default, and reaches the API and workers within a few seconds. Crawls already running keep the settings they started with. <strong>Reset</strong> goes back to <code>.env</code> or the default.</p>
+{% endblock %}
+
+{% macro source_badge(item) -%}
+  {%- if item.source == 'panel' -%}<span class="badge badge-running" title="Set here">panel</span>
+  {%- elif item.source == 'env' -%}<span class="badge badge-pending" title="From .env or the environment">.env</span>
+  {%- else -%}<span class="badge badge-cancelled">default</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro show(value, kind) -%}
+  {%- if kind in ('list_str', 'list_int') -%}{{ value | join(', ') }}
+  {%- elif kind == 'bool' -%}{{ 'on' if value else 'off' }}
+  {%- elif value is none or value == '' -%}(empty)
+  {%- else -%}{{ value }}{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="page-header">
+  <h2>Settings</h2>
+</div>
+
+<nav>
+  <ul>
+    {% for section in sections %}<li><a href="#{{ section }}">{{ section }}</a></li>{% endfor %}
+  </ul>
+</nav>
+
+{% for section, items in sections.items() %}
+<section id="{{ section }}">
+  <h3>{{ section }}</h3>
+  {% if section == 'Proxy' %}
+  <p class="page-desc">Set here only: <code>.env</code> can't set the proxy, so its login never sits in a file.</p>
+  {% endif %}
+  <form action="{{ url_for('settings_save', section=section) }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <table>
+      <thead>
+        <tr><th style="width:30%">Setting</th><th>Value</th><th style="width:16%">Source</th></tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>
+            <label for="s-{{ item.key }}"><strong>{{ item.label }}</strong></label>
+            {% if item.help %}<small>{{ item.help }}</small>{% endif %}
+            {% if item.restart %}<small><em>Takes effect after a restart.</em></small>{% endif %}
+          </td>
+          <td>
+            {% if item.kind == 'bool' %}
+              <input type="checkbox" role="switch" id="s-{{ item.key }}" name="{{ item.key }}" {% if item.value %}checked{% endif %}>
+            {% elif item.kind == 'choice' %}
+              <select id="s-{{ item.key }}" name="{{ item.key }}">
+                {% for c in item.choices %}<option value="{{ c }}" {% if c == item.value %}selected{% endif %}>{{ c }}</option>{% endfor %}
+              </select>
+            {% elif item.kind in ('int', 'float') %}
+              <input type="number" id="s-{{ item.key }}" name="{{ item.key }}" value="{{ item.value }}"
+                     step="{{ '1' if item.kind == 'int' else 'any' }}"
+                     {% if item.min is not none %}min="{{ item.min }}"{% endif %}
+                     {% if item.max is not none %}max="{{ item.max }}"{% endif %} required>
+            {% elif item.kind == 'list_str' %}
+              <textarea id="s-{{ item.key }}" name="{{ item.key }}" rows="3">{{ item.value | join(', ') }}</textarea>
+            {% elif item.kind == 'list_int' %}
+              <input type="text" id="s-{{ item.key }}" name="{{ item.key }}" value="{{ item.value | join(', ') }}">
+            {% elif item.kind == 'secret' %}
+              <input type="password" id="s-{{ item.key }}" name="{{ item.key }}" autocomplete="new-password"
+                     placeholder="{{ 'Set: leave empty to keep it' if item.is_set else 'Not set' }}">
+            {% else %}
+              <input type="text" id="s-{{ item.key }}" name="{{ item.key }}" value="{{ item.value }}">
+            {% endif %}
+          </td>
+          <td>
+            {{ source_badge(item) }}
+            {% if item.source == 'panel' %}
+              <button type="submit" class="outline secondary btn-sm" form="reset-{{ item.key }}">Reset</button>
+            {% endif %}
+            {% if item.kind != 'secret' and item.source != 'default' %}
+              <br><small>Default: {{ show(item.default, item.kind) }}</small>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <button type="submit">Save {{ section }} settings</button>
+  </form>
+  {% for item in items if item.source == 'panel' %}
+  <form id="reset-{{ item.key }}" action="{{ url_for('settings_reset', key=item.key) }}" method="POST" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="section" value="{{ section }}">
+  </form>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

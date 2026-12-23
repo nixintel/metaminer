@@ -104,6 +104,21 @@ def update_user(uid, **kwargs):
     return _patch(f"/users/{uid}", json={k: v for k, v in kwargs.items() if v is not None})
 
 
+# ── Settings (admin) ──────────────────────────────────────────────────────────
+
+def get_settings():
+    return _get("/admin/settings")
+
+def update_settings(values: dict):
+    return _patch("/admin/settings", json={"values": values})
+
+def reset_setting(key):
+    return _request("DELETE", f"/admin/settings/{key}").json()
+
+def get_limits():
+    return _get("/settings/limits")
+
+
 # ── Health ────────────────────────────────────────────────────────────────────
 
 def get_health():

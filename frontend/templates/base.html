@@ -88,6 +88,12 @@
             Users
           </a>
         </li>
+        <li>
+          <a href="{{ url_for('settings_page') }}"
+             class="{{ 'active' if 'settings' in (request.endpoint or '') else '' }}">
+            Settings
+          </a>
+        </li>
         {% endif %}
         <li class="nav-section">{{ current_user.email }}</li>
         <li class="nav-indent">
